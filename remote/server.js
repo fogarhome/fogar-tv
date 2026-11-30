@@ -211,9 +211,10 @@ const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR
 gwKey = gw.key;
 const gateway = createGatewayFeature({ link: gw, name: CFG.NAME, agent: CFG.AGENT, port: CFG.GATEWAY_PORT, log });
 gw.check();
-// sin clave y con un gateway en este equipo, la tele se empareja sola (solo 127.0.0.1; con clave o revocada no toca nada)
-const autoPair = createAutoPair({ link: gw, pairLocal: gateway.pairLocal, log });
-if (CFG.AUTOPAIR) autoPair.start();
+// sin clave y con un gateway en este equipo, la tele se empareja sola (solo 127.0.0.1; con clave, revocada, olvidada o con
+// una dirección escrita a mano no toca nada). Arranca cuando el servidor ya escucha en 127.0.0.1 (abajo, en listen): una
+// segunda instancia que no puede escuchar no crea un cliente en el gateway
+const autoPair = createAutoPair({ link: gw, pairLocal: gateway.pairLocal, log, port: CFG.GATEWAY_PORT, name: CFG.NAME });
 // avisos que la tele no pudo enseñar (los apunta la tarea del aviso; el mando los lista con la orden `missed`)
 missed = createMissed({ store: createJsonStore(CFG.FILES.missed, { fallback: [] }), log,
   onChange: () => { broadcast(); idle.refresh(); } });   // el mando y el icono del reposo (solo el booleano)
@@ -319,7 +320,7 @@ const onUpgrade = ws.wire({
 
 // ───────────────────────── arranque
 acc.start();
-listen({ port: PORT, handler, onUpgrade, log });
+listen({ port: PORT, handler, onUpgrade, log, onListening: () => { if (CFG.AUTOPAIR) autoPair.start(); } });
 ws.start();
 pagePoll.start();
 cdp.connect();

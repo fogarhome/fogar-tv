@@ -161,7 +161,14 @@ dueño, solo para las instrucciones del agente, como `cfg.OWNER` (`TV_OWNER`).
 La tele habla con Fogar por dos conexiones y una sola credencial (`token`): el WebSocket de voz (`client.js`) y `/events`
 para el texto y los avisos (`events.js`); ambas las posee `link.js`. Para probarlo sin tocar el gateway real, las pruebas
 usan `test/helpers/fake-gateway.js` (protocolo 5, con un `/events` simulado); el emparejado automático
-(`TV_AUTOPAIR`, por defecto activo) se apaga en las pruebas y en `e2e/mando-capturas.js` con `TV_AUTOPAIR=0`.
+(`TV_AUTOPAIR`, por defecto activo) se apaga en las pruebas (`test/helpers/server.js` pone `TV_AUTOPAIR=0` salvo que la
+prueba lo encienda, y además da al gateway un puerto propio que mantiene ocupado, nunca el 8004) y en
+`e2e/mando-capturas.js` con `TV_AUTOPAIR=0`.
+
+> **Cuidado:** arrancar `node server.js` a mano en un equipo que tiene un gateway crea un cliente en ese gateway (el
+> emparejado automático lo hace sin preguntar en cuanto el servidor escucha en `127.0.0.1`). Para pruebas o una
+> instancia de desarrollo, usa `TV_AUTOPAIR=0` (y un `TV_STATE_DIR` propio). Antes de emparejar, el registro dice con qué
+> gateway y con qué nombre lo hace (`gateway: sin clave; emparejando con el gateway de este equipo…`).
 
 - **El emparejado automático no se repite**: si olvidas la conexión desde el mando o un admin retira la tele del gateway,
   no se vuelve a emparejar sola (ni tras reiniciar: `gateway.json` guarda `hold: true`); hazlo desde el mando, que lo quita.

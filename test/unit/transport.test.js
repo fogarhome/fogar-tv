@@ -137,3 +137,28 @@ test('estáticos: subcarpetas sí; ocultos, enlaces simbólicos y nombres de rut
   assert.equal(cacheFor('/icon-180.png'), 'public, max-age=86400');
   assert.equal(pageCsp('/tpl-tasks.html') !== null && pageCsp('/tpl-x.js') === null && pageCsp('/stage.css') === null, true);
 });
+
+test('listen(): onListening solo cuando ya escucha en 127.0.0.1, y nunca si ahí no puede (I3a)', { timeout: 5000 }, async () => {
+  const net = require('node:net');
+  const { listen } = require(path.join(S, 'transport', 'listen'));
+  const log = { info() {}, error() {} };
+  const free = await new Promise(r => { const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => r(p)); }); });
+  // escucha: al llamar a onListening, el puerto ya acepta conexiones
+  let accepted = null;
+  const ok = await new Promise(done => {
+    const servers = listen({ port: free, handler: (q, s) => s.end('ok'), onUpgrade() {}, log, addrs: ['127.0.0.1'],
+      onListening: () => { const c = net.connect(free, '127.0.0.1'); c.on('connect', () => { accepted = true; c.destroy(); done(servers); }).on('error', () => { accepted = false; done(servers); }); } });
+  });
+  assert.equal(accepted, true);
+  await Promise.all(ok.map(s => new Promise(r => s.close(r))));
+  // 127.0.0.1 ocupado (otra instancia): onListening no se llama
+  const busy = net.createServer().listen(0, '127.0.0.1');
+  await new Promise(r => busy.once('listening', r));
+  let called = 0, failed = 0;
+  const servers = listen({ port: busy.address().port, handler() {}, onUpgrade() {}, addrs: ['127.0.0.1'],
+    log: { info() {}, error: () => { failed++; } }, onListening: () => { called++; } });
+  await new Promise(r => servers[0].once('error', () => setImmediate(r)));
+  assert.equal(failed, 1);
+  assert.equal(called, 0);
+  busy.close();
+});

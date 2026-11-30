@@ -17,6 +17,11 @@ const freePort = () => new Promise((ok, ko) => {
   const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => ok(p)); }).on('error', ko);
 });
 
+/** Un puerto que se queda ocupado (cada conexión se corta en el acto) hasta que se cierre. */
+const holdPort = () => new Promise((ok, ko) => {
+  const s = net.createServer(c => c.destroy()).listen(0, '127.0.0.1', () => ok(s)).on('error', ko);
+});
+
 function copyRemote(dst) {
   fs.mkdirSync(dst, { recursive: true });
   for (const f of fs.readdirSync(REMOTE)) {
@@ -41,19 +46,20 @@ async function start({ files = {}, cdpPort, env = {}, legacy = false } = {}) {
   const token = crypto.randomBytes(16).toString('hex');
   fs.writeFileSync(path.join(dir, 'token'), token + '\n', { mode: 0o600 });
   for (const [f, v] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), JSON.stringify(v), { mode: 0o600 });
-  const port = await freePort();
-  // el emparejado automático (127.0.0.1:TV_GATEWAY_PORT) nunca debe dar con el gateway real de esta máquina (8004):
-  // puerto libre, donde no escucha nadie, salvo que la prueba ponga el suyo en `env`
-  const gwPort = await freePort();
+  const port = 'TV_PORT' in env ? Number(env.TV_PORT) : await freePort();   // una prueba puede poner el suyo (p. ej. uno ocupado)
+  // el emparejado automático (127.0.0.1:TV_GATEWAY_PORT) nunca debe dar con el gateway real de esta máquina (8004): va
+  // apagado (TV_AUTOPAIR=0) salvo que la prueba lo encienda en `env`, y aun así su puerto es uno propio que este ayudante
+  // tiene ocupado mientras dura la prueba (corta cada conexión, así que nadie más puede ocuparlo y no responde ningún
+  // gateway), salvo que la prueba ponga el suyo
+  const gwHold = await holdPort();
+  const gwPort = gwHold.address().port;
+  if ('TV_GATEWAY_PORT' in env) gwHold.close();
+  const procEnv = {
+    PATH: process.env.PATH, HOME: tmp, TV_PORT: String(port), TV_CDP_PORT: String(cdpPort || await freePort()),
+    TV_GATEWAY_PORT: String(gwPort), TV_AUTOPAIR: '0', TV_NO_POINTER: '1', XDG_RUNTIME_DIR: tmp, TV_STATE_DIR: state, ...env,
+  };
   const out = [];
-  const proc = spawn(process.execPath, ['server.js'], {
-    cwd: root,
-    env: {
-      PATH: process.env.PATH, HOME: tmp, TV_PORT: String(port), TV_CDP_PORT: String(cdpPort || await freePort()),
-      TV_GATEWAY_PORT: String(gwPort), TV_NO_POINTER: '1', XDG_RUNTIME_DIR: tmp, TV_STATE_DIR: state, ...env,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
+  const proc = spawn(process.execPath, ['server.js'], { cwd: root, env: procEnv, stdio: ['ignore', 'pipe', 'pipe'] });
   proc.stdout.on('data', d => out.push(d.toString()));
   proc.stderr.on('data', d => out.push(d.toString()));
   const base = `http://127.0.0.1:${port}`;
@@ -61,8 +67,12 @@ async function start({ files = {}, cdpPort, env = {}, legacy = false } = {}) {
     try { await fetch(base + '/index.html'); break; } catch { await new Promise(r => setTimeout(r, 100)); }
   }
   const srv = {
-    base, port, token, root, state, home: tmp, logs: () => out.join(''),
-    async stop() { proc.kill('SIGTERM'); await new Promise(r => proc.once('exit', r)); fs.rmSync(tmp, { recursive: true, force: true }); },
+    base, port, token, root, state, home: tmp, env: procEnv, logs: () => out.join(''),
+    async stop() {
+      proc.kill('SIGTERM'); await new Promise(r => proc.once('exit', r));
+      if (gwHold.listening) await new Promise(r => gwHold.close(r));
+      fs.rmSync(tmp, { recursive: true, force: true });
+    },
     get: (p, opts = {}) => fetch(base + p, opts),
     api: (p, tok = token, opts = {}) => fetch(base + p, { ...opts, headers: { Authorization: 'Bearer ' + tok, ...(opts.headers || {}) } }),
     post: (p, body, headers = {}) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }),
