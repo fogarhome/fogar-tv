@@ -79,3 +79,51 @@ test('un fallo en down o en up queda en el log y no lanza', async () => {
   assert.equal(b.warns.length, 1);
   assert.doesNotMatch(JSON.stringify(b.warns), /secret/);
 });
+
+/** run con latencia y volumen real del stream 77: set-volume lo cambia. `delays` por llamada (ms), en orden. */
+function slow(/** @type {number[]} */ delays = []) {
+  const f = { vol: 0.8, sets: /** @type {string[]} */ ([]), n: 0, failNext: false, warns: /** @type {any[]} */ ([]) };
+  const wait = (/** @type {number} */ ms) => new Promise(r => setTimeout(r, ms));
+  f.run = async (/** @type {string} */ cmd, /** @type {string[]} */ args) => {
+    const ms = delays[f.n++] ?? 5;
+    await wait(ms);
+    if (f.failNext) { f.failNext = false; throw new Error('fallo'); }
+    if (cmd === 'pw-dump') return DUMP;
+    if (args[0] === 'get-volume') return `Volume: ${f.vol.toFixed(2)}\n`;
+    if (args[0] === 'set-volume') { f.sets.push(args[2]); f.vol = parseFloat(args[2]); }
+    return '';
+  };
+  f.log = { warn: (/** @type {any[]} */ ...a) => f.warns.push(a) };
+  return f;
+}
+
+test('up() durante un down() en curso restaura al volumen original (la música no se queda baja)', async () => {
+  const f = slow();
+  const d = createDuck({ run: f.run, log: f.log });
+  const down = d.down();
+  const up = d.up();                    // llega con el down aún esperando a pw-dump
+  await Promise.all([down, up]);
+  assert.deepEqual(f.sets, ['0.2000', '0.8000']);
+  assert.equal(f.vol, 0.8);
+});
+
+test('dos down() concurrentes guardan el volumen original una sola vez', async () => {
+  // el segundo down() leería el volumen ya bajado si no esperase al primero
+  const f = slow([1, 1, 1, 40, 5]);     // llamadas 0-1: pw-dump de a y b; 2: get de a; 3: get de b (lento); 4: set de a
+  const d = createDuck({ run: f.run, log: f.log });
+  const a = d.down(), b = d.down();
+  await Promise.all([a, b]);
+  await d.up();
+  assert.deepEqual(f.sets, ['0.2000', '0.8000']);
+  assert.equal(f.vol, 0.8);
+});
+
+test('una llamada que falla no envenena la cola', async () => {
+  const f = slow();
+  const d = createDuck({ run: f.run, log: f.log });
+  f.failNext = true;
+  await d.down();                       // falla en pw-dump: se registra y no guarda nada
+  assert.equal(f.warns.length, 1);
+  await d.down(); await d.up();
+  assert.deepEqual(f.sets, ['0.2000', '0.8000']);
+});

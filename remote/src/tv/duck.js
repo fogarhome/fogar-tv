@@ -28,8 +28,14 @@ function createDuck({ runtimeDir, run, log = { warn() {} } }) {
     return n ? String(n.id) : null;
   }
 
+  // down y up en serie: un up() que llega con un down() en curso espera a que este guarde el original, y dos down()
+  // seguidos no leen el volumen ya bajado. Las dos funciones registran sus fallos y no lanzan, así que la cola no se rompe.
+  let q = Promise.resolve();
+  /** @param {() => Promise<void>} f */
+  const seq = f => (q = q.then(f, f));
+
   return {
-    async down() {
+    down: () => seq(async () => {
       if (saved) return;                               // ya bajada: no pisar el original guardado
       try {
         const id = await locate();
@@ -40,13 +46,13 @@ function createDuck({ runtimeDir, run, log = { warn() {} } }) {
         saved = { id, vol };
         await exec('wpctl', ['set-volume', id, (vol * FACTOR).toFixed(4)]);
       } catch (e) { log.warn('duck: no se pudo bajar la música', e instanceof Error ? e.message : String(e)); }
-    },
-    async up() {
+    }),
+    up: () => seq(async () => {
       const s = saved; saved = null;
       if (!s) return;
       try { await exec('wpctl', ['set-volume', s.id, s.vol.toFixed(4)]); }
       catch (e) { log.warn('duck: no se pudo subir la música', e instanceof Error ? e.message : String(e)); }
-    },
+    }),
   };
 }
 
