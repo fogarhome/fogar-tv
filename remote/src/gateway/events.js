@@ -2,7 +2,8 @@
 // @ts-check
 // Cliente de `GET /events?audio=1` del Fogar Gateway (Server-Sent Events, protocolo 5): avisos y turnos de otros aparatos.
 // Se lee con `fetch` (EventSource no puede mandar `Authorization`) y el cuerpo se pasa al analizador SSE. Cada stream dura
-// ~25 s y se cierra: se reabre con `Last-Event-ID` tras `retryMs` (o el `retry:` del gateway) sin cambiar el estado. Un
+// ~25 s y se cierra: se reabre con `Last-Event-ID` en el acto (o, si duró menos de LONG_STREAM_MS, tras `retryMs` o el
+// `retry:` del gateway) sin cambiar el estado. Un
 // error de red o un 5xx pasa a `reconnecting` con espera creciente (tope `maxBackoffMs`); el siguiente `ready` vuelve a `ok`.
 // 401 (clave retirada o rotada) emite `rejected` y 403 (falta el permiso) emite `refused`: ambos paran sin reintentar.
 // Siempre que se para solo (401, 403 o un fallo inesperado del bucle; no al llamar a stop()) queda en `off` y emite
@@ -11,6 +12,10 @@
 const { createSseParser } = require('./sse');
 
 const MIN_RETRY_MS = 250;   // suelo del `retry:` que manda el gateway (un `retry: 0` no puede provocar un bucle caliente)
+// un stream que acaba bien tras vivir al menos esto es el corte normal de ~25 s: se reabre en el acto, porque el audio de
+// un aviso solo llega a quien escucha en ese momento (el gateway no lo repite) y la espera se comería ~1 s de voz.
+// Uno que acaba antes espera el `retry:` (un gateway que cierra en seguida una y otra vez no provoca un bucle caliente)
+const LONG_STREAM_MS = 5000;
 
 /**
  * @typedef {{type:'ready',conversation?:string} | {type:'resync',conversation?:string}
@@ -47,9 +52,11 @@ function normalize(j) {
 }
 
 /**
- * @param {{ base: string, key: string, log: { info: Function, warn: Function }, fetchImpl?: typeof fetch, retryMs?: number, maxBackoffMs?: number }} o
+ * @param {{ base: string, key: string, log: { info: Function, warn: Function }, fetchImpl?: typeof fetch, retryMs?: number, maxBackoffMs?: number,
+ *   longMs?: number }} o
+ *   longMs: lo que debe durar un stream que acaba bien para reabrirlo sin esperar (LONG_STREAM_MS; las pruebas lo acortan)
  */
-function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000, maxBackoffMs = 30_000 }) {
+function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000, maxBackoffMs = 30_000, longMs = LONG_STREAM_MS }) {
   const subs = new Set();
   /** @type {'off' | 'ok' | 'reconnecting'} */ let state = 'off';
   /** @type {AbortController | null} */ let ctl = null;
@@ -101,8 +108,10 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
   /** @param {AbortController} mine */
   async function loop(mine) {
     while (!mine.signal.aborted) {
+      const t0 = Date.now();
       const r = await once(mine.signal);
       if (r === 'stop' || mine.signal.aborted) return;
+      if (r === 'end' && Date.now() - t0 >= longMs) continue;   // el corte normal: se reabre ya
       let wait = baseMs;
       if (r === 'error') {
         fails++;

@@ -244,3 +244,35 @@ test('un 403 también avisa con stopped tras refused; stop() no lo emite (I7)', 
     assert.deepEqual(b.got.map(e => e.type), ['ready']);
   } finally { b.c.stop(); await f2.stop(); }
 });
+
+test('un stream que vivió más de longMs y acaba bien se reabre en el acto, sin la espera del retry (I1)', async () => {
+  let endedAt = 0;
+  const f = await server((req, res, n) => {
+    head(res);
+    res.write(sse('ready', {}, n));
+    if (n === 1) setTimeout(() => { endedAt = Date.now(); res.end(); }, 150);   // vive más que longMs (50)
+  });
+  const { c } = mk(f, { retryMs: 2000, maxBackoffMs: 5000, longMs: 50 });
+  try {
+    c.start();
+    await until(() => f.reqs.length >= 2, 1500);
+    const gap = f.times[1] - endedAt;
+    assert.ok(gap < 200, `reabre en ${gap} ms (sin arreglo esperaría retryMs = 2000)`);
+  } finally { c.stop(); await f.stop(); }
+});
+
+test('un stream que acaba bien antes de longMs sigue esperando el retry (I1)', async () => {
+  let endedAt = 0;
+  const f = await server((req, res, n) => {
+    head(res);
+    res.write(sse('ready', {}, n));
+    if (n === 1) { endedAt = Date.now(); res.end(); }
+  });
+  const { c } = mk(f, { retryMs: 300, maxBackoffMs: 5000, longMs: 5000 });
+  try {
+    c.start();
+    await until(() => f.reqs.length >= 2, 2000);
+    const gap = f.times[1] - endedAt;
+    assert.ok(gap >= 250, `espera ${gap} ms (≥ el suelo)`);
+  } finally { c.stop(); await f.stop(); }
+});
