@@ -6,7 +6,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createGatewayLink } = require(path.join(__dirname, '..', 'remote', 'src', 'gateway', 'link'));
+const { createGatewayLink: createLink } = require(path.join(__dirname, '..', 'remote', 'src', 'gateway', 'link'));
+// salvo que el test traiga el suyo, /events es un cliente inerte: ningún test abre una conexión de verdad
+const inertEvents = () => ({ start() {}, stop() {}, on: () => () => {}, state: () => 'off', lastId: () => '' });
+const createGatewayLink = (/** @type {any} */ o) => createLink({ makeEvents: inertEvents, ...o });
 const { createGatewayStore } = require(path.join(__dirname, '..', 'remote', 'src', 'gateway', 'store'));
 
 const nolog = { info() {}, warn() {} };
@@ -193,4 +196,122 @@ test('conversation() se reenvía al cliente; sin cliente da null', () => {
   const l2 = createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make });
   f.made[0].conversation = () => 'c9';
   assert.equal(l2.conversation(), 'c9');
+});
+
+/** Cliente de /events falso: `st` es el estado que declara. */
+function fakeEvents() {
+  const made = [];
+  const make = (/** @type {any} */ o) => {
+    const subs = new Set();
+    const c = { o, st: 'off', started: 0, stopped: 0,
+      emit: ev => { for (const fn of [...subs]) fn(ev); },
+      on: fn => { subs.add(fn); return () => subs.delete(fn); },
+      start() { c.started++; c.st = 'ok'; }, stop() { c.stopped++; c.st = 'off'; },
+      state: () => c.st, lastId: () => '' };
+    made.push(c);
+    return c;
+  };
+  return { made, make };
+}
+const withEvents = (/** @type {any} */ o) => {
+  const f = fakes(), e = fakeEvents();
+  const l = createGatewayLink({ agent: 'a', log: nolog, makeClient: f.make, makeEvents: e.make, ...o });
+  return { f, e, l };
+};
+const paired = (url = 'ws://gw:8004/ws/stream', key = 'k1') => { const s = tmpStore(); s.save({ url, key, name: 'gh' }); return s; };
+
+test('abre /events al tener clave (base derivada con httpOf) y lo cierra al forget()', () => {
+  const { e, l } = withEvents({ store: paired() });
+  assert.equal(e.made.length, 1);
+  assert.equal(e.made[0].o.base, 'http://gw:8004');
+  assert.equal(e.made[0].o.key, 'k1');
+  assert.equal(e.made[0].started, 1);
+  l.forget();
+  assert.equal(e.made[0].stopped, 1);
+  assert.equal(e.made.length, 1);
+});
+
+test('no abre /events sin clave ni en incompatible', async () => {
+  const sin = withEvents({ store: tmpStore(), envUrl: 'ws://gw/ws/stream' });
+  assert.equal(sin.e.made.length, 0);
+  const { f, e, l } = withEvents({ store: paired() });
+  f.made[0].ensure = async () => { f.made[0].emit({ type: 'incompatible' }); return false; };
+  await l.ensure();
+  assert.equal(l.status().status, 'incompatible');
+  assert.equal(e.made[0].stopped, 1);
+  assert.equal(l.info().events, 'off');
+});
+
+test('lo mantiene abierto en unreachable y en refused', async () => {
+  const { f, e, l } = withEvents({ store: paired() });
+  f.made[0].next = 'fail';
+  await l.ensure();
+  assert.equal(l.status().status, 'unreachable');
+  assert.equal(e.made[0].stopped, 0);
+  f.made[0].ensure = async () => { f.made[0].emit({ type: 'refused', reason: 'x' }); return false; };
+  await l.ensure();
+  assert.equal(l.status().status, 'refused');
+  assert.equal(e.made[0].stopped, 0);
+  assert.equal(e.made.length, 1);
+});
+
+test('reconecta con la clave nueva tras use()', async () => {
+  const { e, l } = withEvents({ store: paired() });
+  await l.use({ url: 'wss://otro:8004/ws/stream', key: 'k2' });
+  assert.equal(e.made[0].stopped, 1);
+  assert.equal(e.made.length, 2);
+  assert.equal(e.made[1].o.key, 'k2');
+  assert.equal(e.made[1].o.base, 'https://otro:8004');
+  assert.equal(e.made[1].started, 1);
+});
+
+test('rejected de /events → revoked y la clave guardada se borra (Review Focus 5)', () => {
+  const s = paired();
+  const { e, l } = withEvents({ store: s });
+  e.made[0].emit({ type: 'rejected' });
+  assert.equal(l.status().status, 'revoked');
+  assert.equal(s.load().key, '');
+  assert.equal(e.made[0].stopped, 1);
+  assert.equal(e.made.length, 1, 'no se reabre en bucle');
+});
+
+test('rejected de /events con la clave de screen.env: revoked sin tocar lo guardado', () => {
+  const s = tmpStore();
+  const { e, l } = withEvents({ store: s, envUrl: 'ws://gw/ws/stream', envKey: 'ke' });
+  assert.equal(e.made[0].o.key, 'ke');
+  e.made[0].emit({ type: 'rejected' });
+  assert.equal(l.status().status, 'revoked');
+  assert.equal(e.made[0].stopped, 1);
+});
+
+test('refused de /events → refused', () => {
+  const { e, l } = withEvents({ store: paired() });
+  e.made[0].emit({ type: 'refused', reason: 'missing_scope' });
+  assert.equal(l.status().status, 'refused');
+  assert.equal(e.made[0].stopped, 0);
+});
+
+test('info().events refleja el estado del cliente de eventos y no cambia el estado del enlace', () => {
+  const { e, l } = withEvents({ store: paired() });
+  assert.equal(l.info().events, 'ok');
+  e.made[0].st = 'reconnecting';
+  assert.equal(l.info().events, 'reconnecting');
+  assert.equal(l.status().status, 'checking');
+  assert.deepEqual(Object.keys(l.status()), ['status', 'name']);
+});
+
+test('onEvents entrega los eventos y su baja funciona', () => {
+  const { e, l } = withEvents({ store: paired() });
+  const got = [];
+  const off = l.onEvents(ev => got.push(ev.type));
+  e.made[0].emit({ type: 'turn_start' });
+  off();
+  e.made[0].emit({ type: 'token' });
+  assert.deepEqual(got, ['turn_start']);
+  const l2 = withEvents({ store: paired() });
+  const got2 = [];
+  l2.l.onEvents(ev => got2.push(ev.type));
+  l2.l.forget(); l2.l.use({ url: 'ws://gw/ws/stream', key: 'k9' });
+  l2.e.made[1].emit({ type: 'resync' });
+  assert.deepEqual(got2, ['resync'], 'los oyentes sobreviven a la reconstrucción');
 });

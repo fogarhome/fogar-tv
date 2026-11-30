@@ -164,7 +164,7 @@ function mkLink() {
   const store = createGatewayStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gwpair-')), 'gateway.json'));
   const made = [];
   const makeClient = o => { const c = { o, ensure: async () => true, on: () => () => {}, isReady: () => true, close() {} }; made.push(c); return c; };
-  return { store, made, link: createGatewayLink({ store, agent: 'a', log: nolog, makeClient }) };
+  return { store, made, link: createGatewayLink({ store, agent: 'a', log: nolog, makeClient, makeEvents: () => ({ start() {}, stop() {}, on: () => () => {}, state: () => 'off', lastId: () => '' }) }) };
 }
 
 test('orden pair: comprueba que es un Fogar, canjea, guarda y conecta; la clave no vuelve al mando', async () => {
@@ -177,13 +177,13 @@ test('orden pair: comprueba que es un Fogar, canjea, guarda y conecta; la clave 
     assert.equal((await run({ op: 'status' })).status, 'unpaired');
     assert.deepEqual(await run({ op: 'pair', host: g.host, code: '000000' }), { error: 'Código no válido o caducado' });
     const r = await run({ op: 'pair', host: g.host, code: '123456' });
-    assert.deepEqual(r, { status: 'ok', name: 'green-house', host: '127.0.0.1', manual: false });
+    assert.deepEqual(r, { status: 'ok', name: 'green-house', host: '127.0.0.1', manual: false, events: 'off' });
     assert.ok(!JSON.stringify(r).includes('clave-secreta'));
     assert.deepEqual(store.load(), { url: `ws://${g.host}/ws/stream`, key: 'clave-secreta', name: 'green-house', manual: false });
     assert.equal(made.at(-1).o.key, 'clave-secreta');
     assert.equal((await run({ op: 'pair', host: g.host, code: '123456', typed: true })).manual, true, 'escrita a mano: manual');
     assert.match((await run({ op: 'pair', host: '127.0.0.1:1', code: '123456' })).error, /No encuentro Fogar/);
-    assert.deepEqual(await run({ op: 'forget' }), { status: 'unpaired', name: '', host: '127.0.0.1', manual: true });
+    assert.deepEqual(await run({ op: 'forget' }), { status: 'unpaired', name: '', host: '127.0.0.1', manual: true, events: 'off' });
   } finally { await g.stop(); }
 });
 

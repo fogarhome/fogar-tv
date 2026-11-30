@@ -3,26 +3,32 @@
 // La conexión con el Fogar Gateway, en un solo sitio: a qué gateway, con qué clave y si funciona. Para talk.js es lo mismo que
 // el cliente (ensure, send, audio, end, cancel, on, isReady, close); por debajo cambia de cliente al cambiar la clave
 // (use/forget) sin reiniciar el servidor, y los que escuchan siguen enganchados.
+// También es dueño de la segunda conexión, /events (los avisos): se abre siempre que haya clave y el estado no sea unpaired,
+// revoked ni incompatible (también en unreachable y refused, para que la que se recupera no se cierre por el fallo del otro).
+// El estado lo gobierna el WebSocket; de /events solo cuentan un 401 (revoked) y un 403 (refused), el resto se queda en info().events.
 // Estados: checking (aún sin comprobar), unpaired (sin clave), ok, unreachable (no responde; la clave se conserva),
 // incompatible (el gateway habla otro protocolo: hay que actualizar la tele; la clave se conserva), refused (responde pero
 // no deja usar el agente: lo arregla el admin del gateway) y revoked (rechazó la clave: se borra la
 // guardada). Comprobar no cambia nada; emparejar u olvidar, solo a petición. Una sesión que se cierra tras estar lista
 // (el Gateway cierra las inactivas a los 5 min) no cambia el estado ni reconecta: lo hará el siguiente ensure().
 const { createGatewayClient } = require('./client');
+const { createEventsClient } = require('./events');
+const { httpOf } = require('./discover');
 
 /** @typedef {'checking'|'unpaired'|'ok'|'unreachable'|'refused'|'revoked'|'incompatible'} LinkStatus */
 
 /**
  * @param {{ store: ReturnType<typeof import('./store').createGatewayStore>, envUrl?: string, envKey?: string, agent: string,
- *   log: { info: Function, warn: Function }, makeClient?: typeof createGatewayClient, onChange?: (s: { status: LinkStatus, name: string }) => void }} o
+ *   log: { info: Function, warn: Function }, makeClient?: typeof createGatewayClient, makeEvents?: typeof createEventsClient, onChange?: (s: { status: LinkStatus, name: string }) => void }} o
  *   envUrl: TV_GATEWAY_URL (dirección escrita a mano en screen.env: manda sobre la guardada).
  *   envKey: TV_GATEWAY_KEY. shortcut: solo hasta que la tele se empareje con el gateway nuevo; después se quita.
  */
-function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeClient = createGatewayClient, onChange = () => {} }) {
+function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeClient = createGatewayClient, makeEvents = createEventsClient, onChange = () => {} }) {
   /** @type {ReturnType<typeof createGatewayClient> | null} */ let client = null;
   /** @type {LinkStatus} */ let status = 'checking';
   let key = '', name = '', fromStore = false, rejected = false, refused = false, incompatible = false;
-  const subs = new Set();
+  const subs = new Set(), evSubs = new Set();
+  /** @type {ReturnType<typeof createEventsClient> | null} */ let events = null;
 
   /** @param {LinkStatus} s */
   function set(s) {
@@ -30,11 +36,33 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     status = s;
     log.info(`gateway: estado ${s}`);
     try { onChange({ status, name }); } catch (e) { log.warn('gateway: onChange con error', e); }
+    syncEvents();
+  }
+
+  function stopEvents() { if (events) { const ev = events; events = null; ev.stop(); } }
+
+  /** /events abierto o cerrado según la regla de arriba; un solo cliente por clave (rebuild lo cierra para crear otro). */
+  function syncEvents() {
+    const want = !!key && !!client && status !== 'unpaired' && status !== 'revoked' && status !== 'incompatible';
+    if (!want) return stopEvents();
+    if (events) return;
+    let base = '';
+    try { base = httpOf(envUrl || store.load().url); } catch { return; }
+    const ev = makeEvents({ base, key, log });
+    ev.on(e => {
+      if (ev !== events) return;
+      if (e.type === 'rejected') onRejected();
+      else if (e.type === 'refused') { log.warn('gateway: /events: el Gateway no deja usar el agente'); set('refused'); }
+      for (const fn of [...evSubs]) { try { fn(e); } catch (err) { log.warn('gateway: oyente de /events con error', err); } }
+    });
+    events = ev;
+    ev.start();
   }
 
   /** Lo guardado (o screen.env) → cliente nuevo; el viejo se cierra. */
   function rebuild() {
     if (client) client.close();
+    stopEvents();
     client = null; rejected = false; incompatible = false;
     const c = store.load();
     const url = envUrl || c.url;
@@ -52,6 +80,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     });
     client = cl;
     set('checking');
+    syncEvents();                                          // si el estado ya era checking, set() no lo hace
   }
 
   function onRejected() {
@@ -97,6 +126,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     /** @param {(ev: any) => void} fn */ on(fn) { subs.add(fn); return () => { subs.delete(fn); }; },
     conversation: () => (client ? client.conversation() : null),
     isReady: () => !!client && client.isReady(),
+    /** @param {(ev: any) => void} fn */ onEvents(fn) { evSubs.add(fn); return () => { evSubs.delete(fn); }; },
     close() { if (client) client.close(); },
     /** Emparejada: guarda la conexión nueva y cambia de cliente. @param {{ url: string, key: string, name?: string, manual?: boolean }} c */
     use(c) { store.save({ url: c.url, key: c.key, name: c.name || '', manual: !!c.manual }); rebuild(); return check(); },
@@ -105,7 +135,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     /** Lo que ven todos los mandos: nunca la clave ni la dirección. */
     status: () => ({ status, name }),
     /** Para el admin: además, el equipo y si la dirección se escribió a mano. */
-    info() { const u = envUrl || store.load().url; let host = ''; try { host = u ? new URL(u).hostname : ''; } catch {} return { status, name, host, manual: !!manual() }; },
+    info() { const u = envUrl || store.load().url; let host = ''; try { host = u ? new URL(u).hostname : ''; } catch {} return { status, name, host, manual: !!manual(), events: events ? events.state() : 'off' }; },
     /** La dirección escrita a mano (screen.env o el mando), o ''. Si la hay, es la única que se usa. */
     manual,
     /** La clave vigente, para que el log la tache. */
