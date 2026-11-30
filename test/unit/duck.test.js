@@ -127,3 +127,15 @@ test('una llamada que falla no envenena la cola', async () => {
   await d.down(); await d.up();
   assert.deepEqual(f.sets, ['0.2000', '0.8000']);
 });
+
+test('down() con una salida de wpctl get-volume que no se entiende: avisa en el registro, no lanza ni toca el volumen (S3)', async () => {
+  const f = fake();
+  f.vol = 'mudo';                          // «Volume: mudo»: no hay número
+  const d = createDuck({ run: f.run, log: f.log });
+  await d.down();
+  assert.deepEqual(sets(f), []);
+  assert.equal(f.warns.length, 1);
+  assert.match(String(f.warns[0][0]), /duck: .*volumen/);
+  await d.up();
+  assert.deepEqual(sets(f), [], 'up() tampoco: no se guardó nada');
+});

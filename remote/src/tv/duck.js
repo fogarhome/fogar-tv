@@ -41,7 +41,7 @@ function createDuck({ runtimeDir, run, log = { warn() {} } }) {
         const id = await locate();
         if (!id) return;
         const m = /Volume:\s*([\d.]+)/.exec(await exec('wpctl', ['get-volume', id]));
-        if (!m) return;
+        if (!m) { log.warn(`duck: no se entiende el volumen de la música (wpctl get-volume ${id}): no se baja`); return; }
         const vol = parseFloat(m[1]);
         saved = { id, vol };
         await exec('wpctl', ['set-volume', id, (vol * FACTOR).toFixed(4)]);
