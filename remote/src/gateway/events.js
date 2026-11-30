@@ -8,6 +8,8 @@
 // Los tipos de evento que no se conocen se ignoran. Los logs no llevan la clave ni texto, solo estados y códigos HTTP.
 const { createSseParser } = require('./sse');
 
+const MIN_RETRY_MS = 250;   // suelo del `retry:` que manda el gateway (un `retry: 0` no puede provocar un bucle caliente)
+
 /**
  * @typedef {{type:'ready',conversation?:string} | {type:'resync',conversation?:string}
  *   | {type:'turn_start',turnId:string,conversation?:string,origin:string,by:{deviceId:string,name:string,self:boolean}|null}
@@ -78,7 +80,7 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
     if (res.status === 403) { log.warn('events: 403, falta el permiso'); state = 'off'; emit({ type: 'refused', reason: 'missing_scope' }); return 'stop'; }
     if (!res.ok || !res.body) { log.warn(`events: HTTP ${res.status}`); try { await res.body?.cancel(); } catch {} return 'error'; }
     const parser = createSseParser({
-      onRetry: ms => { baseMs = ms; },
+      onRetry: ms => { baseMs = Math.min(maxBackoffMs, Math.max(MIN_RETRY_MS, ms)); },
       onEvent: e => {
         if (signal.aborted) return;
         if (e.id != null) lastId = parser.lastId();

@@ -189,3 +189,27 @@ test('ningún log contiene la clave', async () => {
   assert.ok(logs.length > 0);
   assert.ok(!JSON.stringify(logs.map(a => a.map(x => x instanceof Error ? x.message + x.stack : x))).includes(KEY));
 });
+
+test('un retry: 0 del gateway no provoca un bucle caliente', async () => {
+  const f = await server((req, res) => { head(res); res.write('retry: 0\n\n'); res.write(sse('ready', {}, 1)); res.end(); });
+  const { c } = mk(f, { retryMs: 20, maxBackoffMs: 5000 });
+  c.start();
+  await new Promise(r => setTimeout(r, 700));
+  c.stop(); await f.stop();
+  assert.ok(f.reqs.length <= 5, `demasiadas conexiones: ${f.reqs.length}`);
+  assert.ok(f.reqs.length >= 2);
+});
+
+test('tras retry: 0 el backoff de un 500 sigue siendo mayor que cero y crece', async () => {
+  const f = await server((req, res, n) => {
+    if (n === 1) { head(res); res.write('retry: 0\n\n'); return res.end(); }
+    res.writeHead(500); res.end();
+  });
+  const { c } = mk(f, { retryMs: 20, maxBackoffMs: 5000 });
+  c.start();
+  await until(() => f.reqs.length >= 4, 5000);
+  c.stop(); await f.stop();
+  const gaps = f.times.slice(1, 4).map((t, i) => t - f.times[i]);
+  assert.ok(gaps.every(g => g >= 150), `esperas ${gaps}`);
+  assert.ok(gaps[2] > gaps[1], `crece: ${gaps}`);
+});
