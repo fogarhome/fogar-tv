@@ -106,3 +106,9 @@ test('mando conexión: durante el sondeo el audio va detrás de su vstart; al so
     assert.deepEqual(await sent, { error: 'sin conexión' }, 'el rpc enviado por la conexión caída no espera 20 s');
   } finally { f.restore(); fs.rmSync(tmp, { recursive: true, force: true }); }
 });
+
+test('mando: el estado incompatible de Fogar tiene su texto de aviso y de ajustes', () => {
+  const src = fs.readFileSync(path.join(PUB, 'mando', 'features', 'gateway.js'), 'utf8');
+  assert.match(src, /incompatible: 'Esta tele hay que actualizarla para hablar con Fogar'/);
+  assert.match(src, /incompatible: 'Hay que actualizar la tele'/);
+});

@@ -4,12 +4,13 @@
 // el cliente (ensure, send, audio, end, cancel, on, isReady, close); por debajo cambia de cliente al cambiar la clave
 // (use/forget) sin reiniciar el servidor, y los que escuchan siguen enganchados.
 // Estados: checking (aún sin comprobar), unpaired (sin clave), ok, unreachable (no responde; la clave se conserva),
-// refused (responde pero no deja usar el agente: lo arregla el admin del gateway) y revoked (rechazó la clave: se borra la
+// incompatible (el gateway habla otro protocolo: hay que actualizar la tele; la clave se conserva), refused (responde pero
+// no deja usar el agente: lo arregla el admin del gateway) y revoked (rechazó la clave: se borra la
 // guardada). Comprobar no cambia nada; emparejar u olvidar, solo a petición. Una sesión que se cierra tras estar lista
 // (el Gateway cierra las inactivas a los 5 min) no cambia el estado ni reconecta: lo hará el siguiente ensure().
 const { createGatewayClient } = require('./client');
 
-/** @typedef {'checking'|'unpaired'|'ok'|'unreachable'|'refused'|'revoked'} LinkStatus */
+/** @typedef {'checking'|'unpaired'|'ok'|'unreachable'|'refused'|'revoked'|'incompatible'} LinkStatus */
 
 /**
  * @param {{ store: ReturnType<typeof import('./store').createGatewayStore>, envUrl?: string, envKey?: string, agent: string,
@@ -20,7 +21,7 @@ const { createGatewayClient } = require('./client');
 function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeClient = createGatewayClient, onChange = () => {} }) {
   /** @type {ReturnType<typeof createGatewayClient> | null} */ let client = null;
   /** @type {LinkStatus} */ let status = 'checking';
-  let key = '', name = '', fromStore = false, rejected = false, refused = false;
+  let key = '', name = '', fromStore = false, rejected = false, refused = false, incompatible = false;
   const subs = new Set();
 
   /** @param {LinkStatus} s */
@@ -34,7 +35,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
   /** Lo guardado (o screen.env) → cliente nuevo; el viejo se cierra. */
   function rebuild() {
     if (client) client.close();
-    client = null; rejected = false;
+    client = null; rejected = false; incompatible = false;
     const c = store.load();
     const url = envUrl || c.url;
     fromStore = !!c.key;
@@ -45,6 +46,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     cl.on(ev => {
       if (cl !== client) return;
       if (ev.type === 'rejected') onRejected();
+      else if (ev.type === 'incompatible') { incompatible = true; log.warn('gateway: el Gateway no entiende este protocolo; hay que actualizar la tele'); }
       else if (ev.type === 'refused') { refused = true; log.warn('gateway: el Gateway no deja usar el agente', ev.reason); }
       for (const fn of [...subs]) { try { fn(ev); } catch (e) { log.warn('gateway: oyente con error', e); } }
     });
@@ -61,19 +63,25 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
 
   async function ensure() {
     const cl = client;
-    if (!cl || rejected) return false;
+    if (!cl || rejected || incompatible) return false;
     let ok = false;
     refused = false;
     try { ok = await cl.ensure(); } catch (e) { log.warn('gateway: ensure con error', e); }
     if (cl !== client) return ok;
     if (ok) set('ok');
+    else if (incompatible) set('incompatible');
     else if (!rejected) set(refused ? 'refused' : 'unreachable');
     if (rejected) { client = null; cl.close(); }           // sin clave que valga no se vuelve a intentar
     return ok;
   }
 
   /** Comprueba que la conexión funciona (abre la sesión si hace falta). */
-  async function check() { if (!client) return status; await ensure(); return status; }
+  async function check() {
+    if (incompatible) rebuild();                           // quizá ya se actualizó: se prueba con un cliente nuevo
+    if (!client) return status;
+    await ensure();
+    return status;
+  }
 
   function manual() { if (envUrl) return envUrl; const c = store.load(); return c.manual ? c.url : ''; }
 
@@ -87,6 +95,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     cancel() { if (client) client.cancel(); },
     /** @param {string} text */ send(text) { if (client) client.send(text); },
     /** @param {(ev: any) => void} fn */ on(fn) { subs.add(fn); return () => { subs.delete(fn); }; },
+    conversation: () => (client ? client.conversation() : null),
     isReady: () => !!client && client.isReady(),
     close() { if (client) client.close(); },
     /** Emparejada: guarda la conexión nueva y cambia de cliente. @param {{ url: string, key: string, name?: string, manual?: boolean }} c */

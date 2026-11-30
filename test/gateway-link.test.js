@@ -163,3 +163,34 @@ test('clave retirada con la sesión abierta (4200): revoked, se borra la guardad
   assert.equal(await l.ensure(), false);
   assert.equal(l.status().status, 'revoked');
 });
+
+test('incompatible: el estado cambia, ensure() da false y no crea otra conexión; check() y use() reconstruyen', async () => {
+  const s = tmpStore(); s.save({ url: 'ws://gw/ws/stream', key: 'k1' });
+  const f = fakes();
+  const l = createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make });
+  f.made[0].ensure = async () => { f.made[0].emit({ type: 'incompatible' }); return false; };
+  assert.equal(await l.ensure(), false);
+  assert.equal(l.status().status, 'incompatible');
+  assert.equal(s.load().key, 'k1', 'no borra la clave');
+  assert.equal(await l.ensure(), false);
+  assert.equal(f.made.length, 1);
+  assert.equal(l.status().status, 'incompatible');
+  assert.equal(await l.check(), 'ok', 'check() reconstruye el cliente');
+  assert.equal(f.made.length, 2);
+  f.made[1].ensure = async () => { f.made[1].emit({ type: 'incompatible' }); return false; };
+  assert.equal(await l.ensure(), false);
+  assert.equal(l.status().status, 'incompatible');
+  await l.use({ url: 'ws://gw/ws/stream', key: 'k2' });
+  assert.equal(f.made.length, 3);
+  assert.equal(l.status().status, 'ok');
+});
+
+test('conversation() se reenvía al cliente; sin cliente da null', () => {
+  const f = fakes();
+  const l = createGatewayLink({ store: tmpStore(), agent: 'a', log: nolog, makeClient: f.make });
+  assert.equal(l.conversation(), null);
+  const s = tmpStore(); s.save({ url: 'ws://gw/ws/stream', key: 'k1' });
+  const l2 = createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make });
+  f.made[0].conversation = () => 'c9';
+  assert.equal(l2.conversation(), 'c9');
+});

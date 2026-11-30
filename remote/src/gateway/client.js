@@ -3,24 +3,27 @@
 // Cliente del Fogar Gateway (STT local + agente + TTS) por WebSocket: ws://<host>:8004/ws/stream.
 // Una sola sesión, perezosa: solo `ensure()` conecta (handshake → `ready`); no reconecta por su cuenta, quien la necesite
 // vuelve a llamar a `ensure()`. Traduce los mensajes del Gateway a eventos simples (`GwEvent`) y deja el resto a quien escucha.
-// Los cierres se leen por código (protocolo 3.0+, el `reason` no se compara): 4010 en el handshake o 4200 con la sesión
-// abierta emiten `rejected` (la clave ya no vale); cualquier otro 4000–4899 en el handshake, o 4020 con la sesión
-// abierta, `refused` (el agente no está permitido o no existe; la clave sigue valiendo). Los del handshake, antes de que
-// ensure() resuelva false.
+// Habla el protocolo 5 (el handshake lleva `token` y `protocol: 5`). Los cierres se leen por código (el `reason` no se
+// compara): 4003 en el handshake emite `incompatible` (el gateway no entiende este protocolo: hay que actualizar la tele);
+// 4010 en el handshake o 4200 con la sesión abierta emiten `rejected` (la clave ya no vale); cualquier otro 4000–4899 en
+// el handshake, o 4020 y 4011 con la sesión abierta, `refused` (el agente no está permitido o no existe, o a la clave le
+// falta el permiso `conversations:write`; la clave sigue valiendo). Los del handshake, antes de que ensure() resuelva false.
+// 1000 (inactividad) y 1012 (el gateway se reinicia) son cierres normales: solo `down`.
 // El audio que sale antes de `ready` se guarda (con tope) y sale en orden después. Los logs no llevan la clave ni texto,
 // solo códigos de cierre y tamaños.
 const { WebSocket } = require('ws');
 
 const AUDIO_MAGIC = 0xA1;
 const CAPABILITIES = ['screen', 'speaker'];  // lo que es la tele (4.0); el micrófono es el del mando
-const BAD_KEY = 4010, KEY_REVOKED = 4200, AGENT_NOT_PERMITTED = 4020;
+const PROTOCOL = 5;
+const PROTOCOL_UNSUPPORTED = 4003, BAD_KEY = 4010, KEY_REVOKED = 4200, AGENT_NOT_PERMITTED = 4020, PERMISSION_LOST = 4011;
 /** 4000–4899: el gateway no deja y reintentar igual daría lo mismo (4900–4999 son pasajeros). @param {number} c */
 const isFix = c => c >= 4000 && c < 4900;                    // frame de audio del Gateway: 0xA1 + turn_seq (uint16 BE) + PCM16 LE 24 kHz mono
 
 /**
  * @typedef {{type:'partial',text:string} | {type:'final',text:string} | {type:'turn_start',turnId:string,seq:number}
  *   | {type:'token',turnId:string,text:string} | {type:'turn_end',turnId:string} | {type:'audio',seq:number,pcm:Buffer,frame:Buffer}
- *   | {type:'turn_error',turnId:string,message:string} | {type:'down'} | {type:'rejected'} | {type:'refused',reason:string} | ToolEvent} GwEvent
+ *   | {type:'turn_error',turnId:string,message:string} | {type:'down'} | {type:'rejected'} | {type:'incompatible'} | {type:'refused',reason:string} | ToolEvent} GwEvent
  */
 /**
  * Llamada a herramienta del agente (solo llega si el Gateway tiene `tool_calls_enabled=true` para este cliente; no va en el handshake).
@@ -46,6 +49,7 @@ function toolEvent(m) {
 function createGatewayClient({ url, key, agent, log, WebSocketImpl = WebSocket, readyMs = 5000, bufferMax = 131072 }) {
   /** @type {any} */ let ws = null;
   let ready = false;
+  /** @type {string | null} */ let conversationId = null;   // ready.conversation.id de la sesión abierta
   /** @type {Promise<boolean> | null} */ let pending = null;
   /** @type {{ data: string | Buffer, audio: boolean }[]} */ let queue = [];
   let queued = 0;                                    // bytes de audio en `queue`
@@ -105,7 +109,7 @@ function createGatewayClient({ url, key, agent, log, WebSocketImpl = WebSocket, 
       }, readyMs);
 
       sock.on('open', () => {
-        sock.send(JSON.stringify({ client_key: key, input_mode: 'audio', output_mode: ['audio', 'text', 'status'], capabilities: CAPABILITIES, ...(agent ? { agent } : {}) }));
+        sock.send(JSON.stringify({ token: key, protocol: PROTOCOL, input_mode: 'audio', output_mode: ['audio', 'text', 'status'], capabilities: CAPABILITIES, ...(agent ? { agent } : {}) }));
       });
       sock.on('message', (/** @type {Buffer} */ data, /** @type {boolean} */ isBinary) => {
         if (sock !== ws) return;
@@ -113,6 +117,7 @@ function createGatewayClient({ url, key, agent, log, WebSocketImpl = WebSocket, 
         let m; try { m = JSON.parse(data.toString()); } catch { return; }
         if (!ready && m && m.type === 'ready') {
           ready = true;
+          conversationId = isPlain(m.conversation) && typeof m.conversation.id === 'string' && m.conversation.id ? m.conversation.id : null;
           const q = queue; clearQueue();
           for (const it of q) { try { sock.send(it.data); } catch {} }
           log.info('gateway: listo');
@@ -123,15 +128,16 @@ function createGatewayClient({ url, key, agent, log, WebSocketImpl = WebSocket, 
       sock.on('error', (/** @type {NodeJS.ErrnoException} */ e) => { log.warn('gateway: error de conexión', e.code || e.name); });
       sock.on('close', (/** @type {number} */ code, /** @type {Buffer} */ reason) => {
         const was = ready;
-        if (sock === ws) { ws = null; ready = false; clearQueue(); }
+        if (sock === ws) { ws = null; ready = false; conversationId = null; clearQueue(); }
         log.info(`gateway: cierre ${code}`);
         const why = String(reason || '').slice(0, 200);
-        if (!was && code === BAD_KEY) emit({ type: 'rejected' });
+        if (!was && code === PROTOCOL_UNSUPPORTED) emit({ type: 'incompatible' });
+        else if (!was && code === BAD_KEY) emit({ type: 'rejected' });
         else if (!was && isFix(code)) emit({ type: 'refused', reason: why });
         done(false);
         if (!was || closing.has(sock)) return;
         if (code === KEY_REVOKED) emit({ type: 'rejected' });
-        else if (code === AGENT_NOT_PERMITTED) emit({ type: 'refused', reason: why });
+        else if (code === AGENT_NOT_PERMITTED || code === PERMISSION_LOST) emit({ type: 'refused', reason: why });
         emit({ type: 'down' });
       });
     });
@@ -156,9 +162,11 @@ function createGatewayClient({ url, key, agent, log, WebSocketImpl = WebSocket, 
     /** @param {(ev: GwEvent) => void} fn */
     on(fn) { subs.add(fn); return () => { subs.delete(fn); }; },
     isReady: () => ready,
+    /** El id de la conversación de la sesión abierta (`ready.conversation.id`), o null sin sesión. */
+    conversation: () => (ready ? conversationId : null),
     close() {
       const sock = ws;
-      ws = null; ready = false; clearQueue();
+      ws = null; ready = false; conversationId = null; clearQueue();
       if (sock) { closing.add(sock); try { sock.close(); } catch {} }
     },
   };

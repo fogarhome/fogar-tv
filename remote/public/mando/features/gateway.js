@@ -8,8 +8,8 @@ import { rpc } from '../core/api.js';
 import { buzz } from '../ui/haptics.js';
 import { openSheet, closeSheet, isOpen } from '../ui/sheets.js';
 
-const NOTE = { unpaired: 'Fogar no está conectado', unreachable: 'Fogar no responde', refused: 'El gateway no deja usar el agente de la tele', revoked: 'Hay que volver a emparejar Fogar' };
-const ST = { checking: 'Comprobando…', unpaired: 'Sin emparejar', ok: 'Conectada', unreachable: 'No responde', refused: 'El gateway no permite su agente', revoked: 'La clave ya no vale' };
+const NOTE = { unpaired: 'Fogar no está conectado', unreachable: 'Fogar no responde', refused: 'El gateway no deja usar el agente de la tele', revoked: 'Hay que volver a emparejar Fogar', incompatible: 'Esta tele hay que actualizarla para hablar con Fogar' };
+const ST = { checking: 'Comprobando…', unpaired: 'Sin emparejar', ok: 'Conectada', unreachable: 'No responde', refused: 'El gateway no permite su agente', revoked: 'La clave ya no vale', incompatible: 'Hay que actualizar la tele' };
 const WHERE = { local: 'este equipo', tailnet: 'tailnet', manual: 'dirección escrita a mano' };
 /** @type {{ status: string, name: string } | null} */ let gw = null;
 let dismissed = '';                                      // estado para el que se cerró el aviso

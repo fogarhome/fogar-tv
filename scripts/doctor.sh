@@ -110,6 +110,7 @@ EOF
       unpaired) bad "Fogar: la tele no está emparejada (en el mando: Ajustes › Fogar en la tele › Conexión)" ;;
       unreachable) bad "Fogar: el gateway${gwn:+ de $gwn} no responde" ;;
       revoked) bad "Fogar: el gateway rechazó la clave; vuelve a emparejar desde el mando" ;;
+      incompatible) bad "Fogar: el gateway habla un protocolo que esta tele no entiende; actualiza fogar-tv" ;;
       refused) bad "Fogar: el gateway no deja usar el agente de la tele (TV_AGENT); revisa los agentes permitidos del cliente" ;;
       *) bad "Fogar: no he podido saber el estado de la conexión ($gws)" ;;
     esac
