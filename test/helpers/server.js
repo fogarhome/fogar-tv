@@ -42,12 +42,15 @@ async function start({ files = {}, cdpPort, env = {}, legacy = false } = {}) {
   fs.writeFileSync(path.join(dir, 'token'), token + '\n', { mode: 0o600 });
   for (const [f, v] of Object.entries(files)) fs.writeFileSync(path.join(dir, f), JSON.stringify(v), { mode: 0o600 });
   const port = await freePort();
+  // el emparejado automático (127.0.0.1:TV_GATEWAY_PORT) nunca debe dar con el gateway real de esta máquina (8004):
+  // puerto libre, donde no escucha nadie, salvo que la prueba ponga el suyo en `env`
+  const gwPort = await freePort();
   const out = [];
   const proc = spawn(process.execPath, ['server.js'], {
     cwd: root,
     env: {
       PATH: process.env.PATH, HOME: tmp, TV_PORT: String(port), TV_CDP_PORT: String(cdpPort || await freePort()),
-      TV_NO_POINTER: '1', XDG_RUNTIME_DIR: tmp, TV_STATE_DIR: state, ...env,
+      TV_GATEWAY_PORT: String(gwPort), TV_NO_POINTER: '1', XDG_RUNTIME_DIR: tmp, TV_STATE_DIR: state, ...env,
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

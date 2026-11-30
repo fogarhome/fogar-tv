@@ -1,0 +1,41 @@
+'use strict';
+// @ts-check
+// La tele se empareja sola con el gateway de ESTE equipo (127.0.0.1) al arrancar, sin que un admin pulse nada.
+// Solo si no hay clave (`unpaired`): con una guardada, o `revoked` (un admin la quitó a propósito), no toca nada.
+// Nunca busca ni usa la tailnet: eso sigue siendo cosa del mando. Ni el código ni la clave van al log.
+
+/**
+ * @param {{ link: { info(): { status: string } }, pairLocal: () => Promise<{ error: string, unreachable?: true } | object>,
+ *   log: { info: Function }, retryMs?: number, maxMs?: number }} o
+ *   retryMs/maxMs: cada cuánto se reintenta y hasta cuándo si el gateway local aún no escucha (arranca a la vez que la tele)
+ */
+function createAutoPair({ link, pairLocal, log, retryMs = 60_000, maxMs = 600_000 }) {
+  /** @type {ReturnType<typeof setTimeout> | null} */
+  let timer = null;
+  let stopped = false;
+  /** @returns {Promise<'paired'|'skipped'|'unreachable'|'failed'>} */
+  async function once() {
+    if (link.info().status !== 'unpaired') return 'skipped';
+    let r;
+    try { r = await pairLocal(); } catch { r = { error: 'x' }; }
+    if (!('error' in r)) { log.info('gateway: emparejada con el gateway de este equipo'); return 'paired'; }
+    if (r.unreachable) return 'unreachable';
+    log.info('gateway: no se pudo emparejar sola con el gateway de este equipo (se puede hacer desde el mando)');
+    return 'failed';
+  }
+  function start() {
+    stop();
+    stopped = false;
+    const t0 = Date.now();
+    const tick = async () => {
+      timer = null;
+      const r = await once();
+      if (r === 'unreachable' && !stopped && Date.now() - t0 + retryMs <= maxMs) { timer = setTimeout(tick, retryMs); timer.unref?.(); }
+    };
+    tick();
+  }
+  function stop() { stopped = true; if (timer) clearTimeout(timer); timer = null; }
+  return { once, start, stop };
+}
+
+module.exports = { createAutoPair };

@@ -6,7 +6,8 @@
 //   pair    {host, code, typed}: empareja con el código que enseña `fogar-gw pair` en el gateway
 //   local   empareja con el gateway de este equipo sacando el código con `fogar-gw` (el mando avisa antes)
 //   forget  olvida la clave
-// Nada de esto pasa solo: lo pide un admin desde el mando. La clave no sale nunca hacia el mando.
+// Esto lo pide un admin desde el mando; la única excepción es el arranque (src/gateway/autopair.js), que usa `pairLocal`
+// sin clave guardada y solo con el gateway de este equipo. La clave no sale nunca hacia el mando.
 const discoverDefault = require('../gateway/discover');
 const pairDefault = require('../gateway/pair');
 
@@ -23,6 +24,16 @@ function createGatewayFeature({ link, name, agent, port = discoverDefault.PORT, 
     log.info(`gateway: emparejada con ${r.name || g.name}`);
     await link.use({ url: g.ws, key: r.key, name: r.name || g.name, manual });
     return link.info();
+  }
+
+  /** Empareja con el gateway de este equipo sacando el código con `fogar-gw`; `unreachable`: no hay gateway local.
+   *  @returns {Promise<{ error: string, unreachable?: true } | ReturnType<typeof link.info>>} */
+  async function pairLocal() {
+    const g = await discover.probe('127.0.0.1', { port });
+    if (!g) return { error: 'No hay un gateway en este equipo', unreachable: true };
+    const c = await pair.localCode({ name, agent });
+    if ('error' in c) return c;
+    return connect(g, c.code, false);
   }
 
   /** @param {any} m */
@@ -43,11 +54,9 @@ function createGatewayFeature({ link, name, agent, port = discoverDefault.PORT, 
         return connect(g, m.code, typed || !!link.manual());
       }
       case 'local': {
-        const g = await discover.probe('127.0.0.1', { port });
-        if (!g) return { error: 'No hay un gateway en este equipo' };
-        const c = await pair.localCode({ name, agent });
-        if ('error' in c) return c;
-        return connect(g, c.code, false);
+        const r = await pairLocal();
+        if ('unreachable' in r) return { error: r.error }; // el mando no conoce `unreachable`
+        return r;
       }
       case 'forget': link.forget(); return link.info();
       default: return { error: 'operación desconocida' };
@@ -57,6 +66,7 @@ function createGatewayFeature({ link, name, agent, port = discoverDefault.PORT, 
   return {
     /** @type {import('../transport/commands').Command[]} */
     commands: [{ t: 'gateway', perm: 'admin', quiet: true, run }],
+    pairLocal,
   };
 }
 
