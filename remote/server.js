@@ -71,8 +71,11 @@ const { devOf, meOf } = sessions;
 let cdp = null;
 // el ambiente lo pone el reposo, que se crea más abajo (solo se pide al difundir, cuando ya existe)
 const cdpUp = () => !!(cdp && cdp.ready && cdp.session);   // Chrome (la pantalla) conectado: el estado y los avisos
+// los avisos sin ver se crean más abajo (después del reposo, que ya los consulta al arrancar): hasta entonces, ninguno
+/** @type {ReturnType<typeof createMissed> | null} */ let missed = null;
+const unseen = () => !!missed && missed.count() > 0;      // el estado de la tele y el icono del reposo (solo el booleano)
 const tv = createTvState({ cdpUp, clients: ws.clients, ambient: () => idle.ambient(),
-  gateway: () => gw.status(), unseen: () => missed.count() > 0 });
+  gateway: () => gw.status(), unseen });
 const { state, publicState, broadcast } = tv;
 
 // ───────────────────────── Chrome (CDP): lo que pasa en la pestaña activa se reparte entre las capacidades
@@ -192,8 +195,6 @@ const youtube = createYoutube({ cdp, nav: u => control.nav(u), key: k => keyboar
 const control = createControl({ cdp, state, broadcast, key: keyboard.key, audio, cfg: CFG, leaveStage: () => stage.leave(), netflix,
   onLayout: (url, layout) => talkView.agentLayout(layout, url), onNavigate: () => talkView.navigating(), onReload: () => { pagePoll.reset(); talkView.reset(); } });
 const spotify = createSpotify({ cdp, cfg: CFG, log, clients: ws.clients, idle: () => idle, tvAudio: androidTv && { set: v => control.volSet(v) } });
-// los avisos sin ver se crean más abajo (después del reposo, que ya los consulta al arrancar): hasta entonces, ninguno
-/** @type {ReturnType<typeof createMissed> | null} */ let missed = null;
 const idle = createIdle({
   PUB, SELF, file: CFG.FILES.idle, place: CFG.PLACE, cdp, nav: control.nav, state, onWatch: () => spotify.now.poll(5000).then(n => idle.setMusic(n)),
   onPlay: m => logUse({ src: 'spotify', title: m.context?.name || m.album || m.title, url: m.context?.uri || '' }),
@@ -201,7 +202,7 @@ const idle = createIdle({
   recents: () => usage.recents(), forget: key => usage.forget(key),
   onRecent: r => (r.src === 'netflix' ? netflix.play({ id: r.url.split('/watch/')[1], title: r.title })
     : r.src === 'spotify' ? spotify.spotify({ a: 'uri', uri: r.url }) : control.nav(r.url)),
-  stageKind: () => stage.stage.kind, onAmbient: () => broadcast(), unseen: () => !!missed && missed.count() > 0, log: log.info,
+  stageKind: () => stage.stage.kind, onAmbient: () => broadcast(), unseen, log: log.info,
   // OK en el inicio (A2): la tarjeta de Netflix retoma esa serie; la de Spotify (o «ahora suena») pausa o reanuda
   onFocusOk: (src, b) => (src === 'netflix' ? netflix.play({ id: String(b.items[0].id), title: b.items[0].title })
     : spotify.spotify({ a: b ? (b.state === 'playing' ? 'pause' : 'play') : 'playpause' })), nfxRecent: () => { const l = netflix.last(); return l ? { at: l.at, items: nfxWatch.forIdleLast(l) } : null; },
