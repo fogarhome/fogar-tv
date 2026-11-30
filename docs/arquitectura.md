@@ -451,7 +451,8 @@ valores por defecto, está en [config/screen.env.example](../config/screen.env.e
   de Spotify; por defecto `http://127.0.0.1:<puerto>`), `TV_ADMIN_URL` (por defecto `http://<TV_MDNS_NAME>` o, sin
   alias, `http://<equipo>.local:<puerto>`).
 - **Kiosco**: `TV_CHROME`, `TV_CDP_PORT` (9222), `TV_HOME_URL` (el reposo).
-- **Agente**: `TV_GATEWAY_URL` y `TV_GATEWAY_KEY` (Fogar Gateway; sin URL = «Fogar no está disponible.»), `TV_AGENT` (vacío: lo decide el Gateway), `TV_SPEAKER_CMD` (altavoz de la tele), `TV_OWNER`
+- **Agente**: `TV_GATEWAY_URL` y `TV_GATEWAY_KEY` (Fogar Gateway; sin URL = «Fogar no está disponible.»), `TV_GATEWAY_PORT`
+  (`8004`; el puerto del gateway que usan el emparejado automático en `127.0.0.1` y la búsqueda, y el de una dirección escrita sin puerto), `TV_AGENT` (vacío: lo decide el Gateway), `TV_SPEAKER_CMD` (altavoz de la tele), `TV_OWNER`
   (nombre del dueño en las instrucciones al agente; vacío = «el dueño»).
 - **Avisos**: `TV_AUTOPAIR` (`1`; emparejado automático con el gateway de este equipo; `0`/`off`/`false` lo apaga) y `TV_NOTICE_NIGHT`
   (`23-8`; horas locales «desde-hasta», cruza la medianoche; en la noche un aviso nunca habla; `off` = sin noche).

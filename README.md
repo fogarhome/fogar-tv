@@ -70,6 +70,7 @@ Las principales:
 | `TV_PUBLIC_URL`, `TV_ADMIN_URL` | `http://127.0.0.1:8787`, `http://mando.local` | URL pública (vuelta de Spotify) y de los enlaces de admin |
 | `TV_CHROME`, `TV_HOME_URL` | primer Chrome/Chromium, el reposo | Navegador y página de inicio del kiosco |
 | `TV_GATEWAY_URL`, `TV_GATEWAY_KEY`, `TV_AGENT`, `TV_OWNER` | vacía (sin agente), vacía, vacío (lo decide el Gateway), vacío | Fogar Gateway y agente que contesta desde el mando (texto y voz) |
+| `TV_GATEWAY_PORT` | `8004` | Puerto del Fogar Gateway: el que usan el emparejado automático (`127.0.0.1`) y la búsqueda, y el de una dirección escrita sin puerto |
 | `TV_AUTOPAIR` | `1` | Al arrancar sin clave, la tele se empareja sola con el gateway de este equipo (`0`, `off` o `false`: no lo hace) |
 | `TV_NOTICE_NIGHT` | `23-8` | Noche de los avisos del agente (horas locales, «desde-hasta»): solo tarjeta, sin voz; `off`: sin noche |
 | `TV_SPEAKER_CMD` | `pw-cat` | Orden que reproduce el PCM de la respuesta en la tele |
