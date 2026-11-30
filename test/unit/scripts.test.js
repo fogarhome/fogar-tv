@@ -380,9 +380,29 @@ test('doctor.sh enseña events cuando va bien y avisa (sin fallar por ello) de e
   // el aviso no suma un fallo: con events ok y con events reconectando el recuento de ✗ es el mismo
   assert.equal(fails(rec.stdout), fails(good.stdout));
 
+  // el código de salida de verdad: el aviso de «reconectando» no lo cambia
+  assert.equal(rec.code, good.code);
+  assert.equal(good.code === 0, fails(good.stdout) === 0);
+});
+
+test('doctor.sh: conectada (ok) pero con los avisos en directo (events) apagados es un fallo (I7)', async () => {
+  const good = await doctorWithTv({ status: 'ok', name: 'Casa', events: 'ok' });
   const off = await doctorWithTv({ status: 'ok', name: 'Casa', events: 'off' });
-  assert.match(off.stdout, /Fogar: .*events.* apagados/);
-  assert.doesNotMatch(off.stdout, /✗ Fogar/);
+  const fails = n => Number((n.match(/(\d+) comprobaciones fallidas/) || [0, 0])[1]);
+  assert.match(off.stdout, /✗ Fogar: .*events.* apagados/);
+  assert.equal(fails(off.stdout), fails(good.stdout) + 1, 'suma un fallo');
+  assert.equal(off.code, 1, 'y el código de salida es 1');
+  assert.doesNotMatch(off.stdout, /tok-secreto-de-prueba/);
+});
+
+test('doctor.sh: una respuesta sin `events` no falla por ello y dice que no sabe su estado', async () => {
+  const good = await doctorWithTv({ status: 'ok', name: 'Casa', events: 'ok' });
+  const none = await doctorWithTv({ status: 'ok', name: 'Casa' });
+  const fails = n => Number((n.match(/(\d+) comprobaciones fallidas/) || [0, 0])[1]);
+  assert.match(none.stdout, /✓ Fogar: conectada a Casa/);
+  assert.match(none.stdout, /no sé el estado de los avisos en directo \(events\)/);
+  assert.equal(fails(none.stdout), fails(good.stdout));
+  assert.equal(none.code, good.code);
 });
 
 test('doctor.sh recuerda fijar la tele como dispositivo de avisos cuando está emparejada (informa, no falla)', async () => {

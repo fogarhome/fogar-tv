@@ -5,6 +5,8 @@
 // ~25 s y se cierra: se reabre con `Last-Event-ID` tras `retryMs` (o el `retry:` del gateway) sin cambiar el estado. Un
 // error de red o un 5xx pasa a `reconnecting` con espera creciente (tope `maxBackoffMs`); el siguiente `ready` vuelve a `ok`.
 // 401 (clave retirada o rotada) emite `rejected` y 403 (falta el permiso) emite `refused`: ambos paran sin reintentar.
+// Siempre que se para solo (401, 403 o un fallo inesperado del bucle; no al llamar a stop()) queda en `off` y emite
+// `stopped`, para que quien lo creó lo suelte y abra otro cuando haga falta.
 // Los tipos de evento que no se conocen se ignoran. Los logs no llevan la clave ni texto, solo estados y códigos HTTP.
 const { createSseParser } = require('./sse');
 
@@ -17,7 +19,7 @@ const MIN_RETRY_MS = 250;   // suelo del `retry:` que manda el gateway (un `retr
  *   | {type:'audio',turnId:string,conversation?:string,pcm:Buffer}
  *   | {type:'turn_end',turnId:string,conversation?:string,reason:string}
  *   | {type:'turn_error',turnId:string,message:string,conversation?:string}
- *   | {type:'rejected'} | {type:'refused',reason:string}} EventsEvent
+ *   | {type:'rejected'} | {type:'refused',reason:string} | {type:'stopped'}} EventsEvent
  */
 
 /** @param {any} v */
@@ -118,7 +120,8 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
       const mine = ctl = new AbortController();
       state = 'reconnecting';
       fails = 0; baseMs = retryMs;
-      loop(mine).catch(e => log.warn('events: error inesperado', e)).finally(() => { if (ctl === mine) ctl = null; });
+      loop(mine).catch(e => log.warn('events: error inesperado', e instanceof Error ? e.message : String(e)))
+        .finally(() => { if (ctl === mine) { ctl = null; state = 'off'; emit({ type: 'stopped' }); } });   // se paró solo
     },
     stop() {
       if (ctl) ctl.abort();

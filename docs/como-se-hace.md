@@ -169,7 +169,7 @@ usan `test/helpers/fake-gateway.js` (protocolo 5, con un `/events` simulado); el
 - **«Sin ver»**: `src/features/missed.js` guarda hasta 5 avisos en `missed.json` (24 h); el icono sin palabras está en
   el reposo de la tele y junto a la cabecera de Fogar en el mando.
 - **Que suene un aviso de verdad**: el dueño debe fijar la tele como **dispositivo de avisos** del hogar desde el panel del
-  gateway (un admin, no la tele). `scripts/doctor.sh` muestra si `/events` está conectado (`reconectando` solo avisa) y lo recuerda.
+  gateway (un admin, no la tele). `scripts/doctor.sh` muestra si `/events` está conectado (`reconectando` solo avisa; apagado con la tele conectada es un fallo) y lo recuerda.
 
 ## Control nativo de la tele por ADB
 

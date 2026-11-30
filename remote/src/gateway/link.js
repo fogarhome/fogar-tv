@@ -6,6 +6,7 @@
 // También es dueño de la segunda conexión, /events (los avisos): se abre siempre que haya clave y el estado no sea unpaired,
 // revoked ni incompatible (también en unreachable y refused, para que la que se recupera no se cierre por el fallo del otro).
 // El estado lo gobierna el WebSocket; de /events solo cuentan un 401 (revoked) y un 403 (refused), el resto se queda en info().events.
+// Un /events que se para solo (403 o fallo) se suelta, y el siguiente cambio de estado del WebSocket abre otro.
 // Estados: checking (aún sin comprobar), unpaired (sin clave), ok, unreachable (no responde; la clave se conserva),
 // incompatible (el gateway habla otro protocolo: hay que actualizar la tele; la clave se conserva), refused (responde pero
 // no deja usar el agente: lo arregla el admin del gateway) y revoked (rechazó la clave: se borra la
@@ -40,6 +41,8 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
   }
 
   function stopEvents() { if (events) { const ev = events; events = null; ev.stop(); } }
+  /** Suelta ese cliente de /events (si sigue siendo el vigente) sin abrir otro. @param {ReturnType<typeof createEventsClient>} ev */
+  function dropEvents(ev) { if (ev === events) stopEvents(); }
 
   /** /events abierto o cerrado según la regla de arriba; un solo cliente por clave (rebuild lo cierra para crear otro). */
   function syncEvents() {
@@ -51,8 +54,11 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     const ev = makeEvents({ base, key, log });
     ev.on(e => {
       if (ev !== events) return;
+      // un cliente que se para solo (403, fallo del bucle) se suelta sin reabrir en el acto: el siguiente cambio de
+      // estado (p. ej. ensure() vuelve a ok) abre uno nuevo. set() antes de soltarlo, para que su syncEvents no reabra
+      if (e.type === 'stopped') { dropEvents(ev); return; }
       if (e.type === 'rejected') onRejected();
-      else if (e.type === 'refused') { log.warn('gateway: /events: el Gateway no deja usar el agente'); set('refused'); }
+      else if (e.type === 'refused') { log.warn('gateway: /events: el Gateway no deja usar el agente'); set('refused'); dropEvents(ev); }
       for (const fn of [...evSubs]) { try { fn(e); } catch (err) { log.warn('gateway: oyente de /events con error', err); } }
     });
     events = ev;

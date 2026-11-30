@@ -151,7 +151,7 @@ el tiempo a Open-Meteo.
 
 - `node scripts/cdp.js tabs | nav <url> | eval <js> | click <texto>`: habla con el Chrome del kiosco por CDP
   (`--port`, `--tab`; ver `--help`).
-- `scripts/doctor.sh [--since MINUTOS]`: salud de la instalación (incluye la conexión con Fogar y sus avisos en directo; `reconectando` avisa, no falla).
+- `scripts/doctor.sh [--since MINUTOS]`: salud de la instalación (incluye la conexión con Fogar y sus avisos en directo; `reconectando` avisa, no falla; apagados con la tele conectada, falla).
 - `node remote/admin-link.js`: enlace de admin de un solo uso.
 - `npm run sync-plugin`: copia el MCP al plugin tras cambiarlo.
 - `npm run e2e:reposo`, `npm run e2e:mando`: capturas con Playwright ([e2e/README.md](e2e/README.md)).

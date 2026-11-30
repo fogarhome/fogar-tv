@@ -128,7 +128,7 @@ test('401 emite rejected y no reintenta', async () => {
   c.start();
   await until(() => got.length >= 1);
   await new Promise(r => setTimeout(r, 120));
-  assert.deepEqual(got, [{ type: 'rejected' }]);
+  assert.deepEqual(got, [{ type: 'rejected' }, { type: 'stopped' }]);
   assert.equal(f.reqs.length, 1);
   assert.equal(c.state(), 'off');
   await f.stop();
@@ -140,7 +140,7 @@ test('403 emite refused y no reintenta', async () => {
   c.start();
   await until(() => got.length >= 1);
   await new Promise(r => setTimeout(r, 120));
-  assert.deepEqual(got, [{ type: 'refused', reason: 'missing_scope' }]);
+  assert.deepEqual(got, [{ type: 'refused', reason: 'missing_scope' }, { type: 'stopped' }]);
   assert.equal(f.reqs.length, 1);
   assert.equal(c.state(), 'off');
   await f.stop();
@@ -212,4 +212,35 @@ test('tras retry: 0 el backoff de un 500 sigue siendo mayor que cero y crece', a
   const gaps = f.times.slice(1, 4).map((t, i) => t - f.times[i]);
   assert.ok(gaps.every(g => g >= 150), `esperas ${gaps}`);
   assert.ok(gaps[2] > gaps[1], `crece: ${gaps}`);
+});
+
+test('si el bucle falla de forma inesperada, el estado pasa a off y avisa con stopped (I7)', async () => {
+  const logs = [];
+  const log = { info: (...a) => logs.push(a), warn: (...a) => logs.push(a) };
+  const c = createEventsClient({ base: 'http://127.0.0.1:9', key: KEY, log, retryMs: 20, fetchImpl: /** @type {any} */ (async () => null) });
+  const got = [];
+  c.on(e => got.push(e));
+  c.start();
+  await until(() => got.length >= 1, 1000);
+  assert.deepEqual(got, [{ type: 'stopped' }]);
+  assert.equal(c.state(), 'off');
+});
+
+test('un 403 también avisa con stopped tras refused; stop() no lo emite (I7)', async () => {
+  const f = await server((req, res) => { res.writeHead(403); res.end('{}'); });
+  const { c, got } = mk(f);
+  try {
+    c.start();
+    await until(() => got.length >= 2, 1000);
+    assert.deepEqual(got.map(e => e.type), ['refused', 'stopped']);
+  } finally { c.stop(); await f.stop(); }
+  const f2 = await server((req, res) => { head(res); res.write(sse('ready', {}, 1)); });
+  const b = mk(f2);
+  try {
+    b.c.start();
+    await until(() => b.got.length >= 1);
+    b.c.stop();
+    await new Promise(r => setImmediate(r));
+    assert.deepEqual(b.got.map(e => e.type), ['ready']);
+  } finally { b.c.stop(); await f2.stop(); }
 });

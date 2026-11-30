@@ -284,11 +284,12 @@ test('rejected de /events con la clave de screen.env: revoked sin tocar lo guard
   assert.equal(e.made[0].stopped, 1);
 });
 
-test('refused de /events → refused', () => {
+test('refused de /events → refused, y el cliente (ya parado) se suelta sin abrir otro', () => {
   const { e, l } = withEvents({ store: paired() });
   e.made[0].emit({ type: 'refused', reason: 'missing_scope' });
   assert.equal(l.status().status, 'refused');
-  assert.equal(e.made[0].stopped, 0);
+  assert.equal(e.made[0].stopped, 1);
+  assert.equal(e.made.length, 1);
 });
 
 test('info().events refleja el estado del cliente de eventos y no cambia el estado del enlace', () => {
@@ -314,4 +315,32 @@ test('onEvents entrega los eventos y su baja funciona', () => {
   l2.l.forget(); l2.l.use({ url: 'ws://gw/ws/stream', key: 'k9' });
   l2.e.made[1].emit({ type: 'resync' });
   assert.deepEqual(got2, ['resync'], 'los oyentes sobreviven a la reconstrucción');
+});
+
+test('refused de /events: se suelta el cliente muerto sin reabrirlo en seguida; el siguiente cambio de estado abre uno nuevo (I7)', async () => {
+  const { f, e, l } = withEvents({ store: paired() });
+  assert.equal(await l.ensure(), true);
+  assert.equal(l.status().status, 'ok');
+  e.made[0].st = 'off';                                    // el cliente real se para solo tras el 403
+  e.made[0].emit({ type: 'refused', reason: 'missing_scope' });
+  assert.equal(l.status().status, 'refused');
+  assert.equal(e.made.length, 1, 'sin reabrir en el acto (nada de bucle caliente)');
+  assert.equal(l.info().events, 'off');
+  f.made[0].next = 'ok';
+  assert.equal(await l.ensure(), true);                    // el WebSocket vuelve a ok
+  assert.equal(l.status().status, 'ok');
+  assert.equal(e.made.length, 2, 'con el estado de vuelta en ok se abre un /events nuevo');
+  assert.equal(e.made[1].started, 1);
+  assert.equal(l.info().events, 'ok');
+});
+
+test('un cliente de /events que se para solo (stopped) se suelta y el siguiente cambio de estado abre otro (I7)', async () => {
+  const { f, e, l } = withEvents({ store: paired() });
+  e.made[0].st = 'off';
+  e.made[0].emit({ type: 'stopped' });
+  assert.equal(e.made.length, 1);
+  assert.equal(l.info().events, 'off');
+  f.made[0].next = 'ok';
+  await l.ensure();
+  assert.equal(e.made.length, 2);
 });

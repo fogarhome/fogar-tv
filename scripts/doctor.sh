@@ -108,11 +108,12 @@ EOF
     if [ "$st0" = 401 ]; then ok "/api/state sin token: 401"; else bad "/api/state sin token: $st0 (esperaba 401)"; fi
     case "$gws" in
       ok) ok "Fogar: conectada a ${gwn:-el gateway}"
-        # /events (texto y avisos) es la segunda conexión: un «reconectando» suele ser un corte pasajero (se reintenta solo), así que avisa pero no falla
+        # /events (texto y avisos) es la segunda conexión: un «reconectando» suele ser un corte pasajero (se reintenta solo), así que avisa pero no falla;
+        # apagada con la tele emparejada y conectada es un fallo (sin ella no llegan los avisos)
         case "$gwev" in
           ok) ok "Fogar: avisos en directo (events) conectados" ;;
           reconnecting) warn "Fogar: la conexión de avisos (events) está reconectando; si dura, mira el registro de fogar-tv" ;;
-          off) note "Fogar: avisos en directo (events) apagados" ;;
+          off) bad "Fogar: avisos en directo (events) apagados con la tele conectada; mira el registro de fogar-tv (¿falta el permiso en el gateway?)" ;;
           *) note "Fogar: no sé el estado de los avisos en directo (events)" ;;
         esac
         note "Para que los avisos suenen, el dueño debe fijar esta tele como «dispositivo de avisos» del hogar en el gateway (desde su panel); doctor no puede comprobarlo" ;;
