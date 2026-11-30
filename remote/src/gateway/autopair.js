@@ -1,11 +1,12 @@
 'use strict';
 // @ts-check
 // La tele se empareja sola con el gateway de ESTE equipo (127.0.0.1) al arrancar, sin que un admin pulse nada.
-// Solo si no hay clave (`unpaired`): con una guardada, o `revoked` (un admin la quitó a propósito), no toca nada.
+// Solo si no hay clave (`unpaired`) y nadie la quitó a propósito: con una guardada, `revoked`, o en espera (`hold`: se
+// olvidó desde el mando o un admin retiró la tele del gateway, también tras reiniciar) no toca nada; eso se rehace desde el mando.
 // Nunca busca ni usa la tailnet: eso sigue siendo cosa del mando. Ni el código ni la clave van al log.
 
 /**
- * @param {{ link: { info(): { status: string } }, pairLocal: () => Promise<{ error: string, unreachable?: true } | object>,
+ * @param {{ link: { info(): { status: string }, held(): boolean }, pairLocal: () => Promise<{ error: string, unreachable?: true } | object>,
  *   log: { info: Function }, retryMs?: number, maxMs?: number }} o
  *   retryMs/maxMs: cada cuánto se reintenta y hasta cuándo si el gateway local aún no escucha (arranca a la vez que la tele)
  */
@@ -22,7 +23,7 @@ function createAutoPair({ link, pairLocal, log, retryMs = 60_000, maxMs = 600_00
   }
   /** @returns {Promise<'paired'|'skipped'|'unreachable'|'failed'>} */
   async function run() {
-    if (link.info().status !== 'unpaired') return 'skipped';
+    if (link.info().status !== 'unpaired' || link.held()) return 'skipped';
     let r;
     try { r = await pairLocal(); } catch { r = { error: 'x' }; }
     if (!('error' in r)) { log.info('gateway: emparejada con el gateway de este equipo'); return 'paired'; }

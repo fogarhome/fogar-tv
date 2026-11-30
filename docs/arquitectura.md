@@ -202,7 +202,8 @@ devuelve `link.info()`: estado, nombre, servidor y `events`; nunca la clave. `sc
 
 **Emparejado automático.** `autopair.js` pide, al arrancar y sin clave, un código con `fogar-gw pair --scope
 conversations:write --no-wait` al gateway de este equipo, lo canjea y guarda la clave. Solo con `127.0.0.1`; `TV_AUTOPAIR=0`
-lo apaga.
+lo apaga. Si olvidas la conexión desde el mando o un admin retira la tele del gateway (clave rechazada), `gateway.json`
+guarda `hold: true` y no se vuelve a emparejar sola, tampoco tras reiniciar: hazlo desde el mando (emparejar lo quita).
 
 **Qué hace la tele con un aviso** (`notice-policy.js` y `notices.js`; aprobado por Sito):
 

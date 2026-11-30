@@ -7,9 +7,10 @@ const { createAutoPair } = require(path.join(__dirname, '..', 'remote', 'src', '
 
 const mk = (status, results, o = {}) => {
   const lines = [], calls = { n: 0 };
-  const link = { info: () => ({ status }) };
+  const link = { info: () => ({ status }), held: () => !!o.held };
   const pairLocal = async () => { calls.n++; const r = results[Math.min(calls.n - 1, results.length - 1)]; if (r === 'ok') { status = 'ok'; return { status: 'ok' }; } return r; };
-  return { ap: createAutoPair({ link, pairLocal, log: { info: m => lines.push(m) }, ...o }), lines, calls };
+  const rest = { ...o }; delete rest.held;
+  return { ap: createAutoPair({ link, pairLocal, log: { info: m => lines.push(m) }, ...rest }), lines, calls };
 };
 const wait = ms => new Promise(r => setTimeout(r, ms));
 
@@ -69,7 +70,7 @@ test('stop() cancela los reintentos', async () => {
 test('dos once() a la vez crean un solo emparejado', async () => {
   let n = 0, status = 'unpaired';
   const pairLocal = async () => { n++; await wait(30); status = 'ok'; return { status }; };
-  const ap = createAutoPair({ link: { info: () => ({ status }) }, pairLocal, log: { info() {} } });
+  const ap = createAutoPair({ link: { info: () => ({ status }), held: () => false }, pairLocal, log: { info() {} } });
   const [a, b] = await Promise.all([ap.once(), ap.once()]);
   assert.equal(n, 1);
   assert.deepEqual([a, b], ['paired', 'paired']);
@@ -83,4 +84,10 @@ test('start() dos veces deja una sola cadena de reintentos', async () => {
   ap.stop();
   // una cadena: intentos en 0, 40, 80, 120 ms (≈4); dos cadenas serían ≈8
   assert.ok(calls.n <= 5, `intentos ${calls.n}`);
+});
+
+test('en espera (hold: olvidada o retirada a propósito) no empareja aunque esté unpaired (I2)', async () => {
+  const { ap, calls } = mk('unpaired', ['ok'], { held: true });
+  assert.equal(await ap.once(), 'skipped');
+  assert.equal(calls.n, 0);
 });

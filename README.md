@@ -90,8 +90,9 @@ cliente (el que guarda al emparejar; nunca se enseña):
   está hablando con la tele. Es lo que hace llegar un aviso.
 
 **Emparejado automático.** Al arrancar, si la tele no tiene clave y hay un gateway en este mismo equipo (`127.0.0.1`),
-se empareja sola con `fogar-gw pair --no-wait` y guarda la clave, sin que nadie pulse nada. Con clave guardada, o si un
-admin la retiró, no hace nada. Se apaga con `TV_AUTOPAIR=0`; el mando sigue pudiendo olvidar y emparejar a mano.
+se empareja sola con `fogar-gw pair --no-wait` y guarda la clave, sin que nadie pulse nada. Con clave guardada no hace
+nada; y si olvidas la conexión desde el mando o un admin retira la tele del gateway, no se vuelve a emparejar sola (ni
+tras reiniciar): hazlo desde el mando. Se apaga con `TV_AUTOPAIR=0`; el mando sigue pudiendo olvidar y emparejar a mano.
 
 **Quién fija la tele como aparato de avisos.** La tele no puede designarse sola: el dueño (un administrador del hogar)
 debe fijarla como **dispositivo de avisos** en el gateway, desde el panel del gateway. Sin ese paso el texto de un aviso

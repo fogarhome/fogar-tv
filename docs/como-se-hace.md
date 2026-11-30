@@ -163,6 +163,8 @@ para el texto y los avisos (`events.js`); ambas las posee `link.js`. Para probar
 usan `test/helpers/fake-gateway.js` (protocolo 5, con un `/events` simulado); el emparejado automático
 (`TV_AUTOPAIR`, por defecto activo) se apaga en las pruebas y en `e2e/mando-capturas.js` con `TV_AUTOPAIR=0`.
 
+- **El emparejado automático no se repite**: si olvidas la conexión desde el mando o un admin retira la tele del gateway,
+  no se vuelve a emparejar sola (ni tras reiniciar: `gateway.json` guarda `hold: true`); hazlo desde el mando, que lo quita.
 - **Un aviso nuevo en la política**: la tabla de cuándo habla, se enseña o se pierde vive en
   `src/features/notice-policy.js`; la noche sale de `TV_NOTICE_NIGHT` (`23-8` por defecto, `off` = sin noche).
   Cambiar la tabla es cambiar esa función y su prueba; actualizar las tablas de [arquitectura.md](arquitectura.md#dos-conexiones-con-fogar-y-los-avisos) y del README.

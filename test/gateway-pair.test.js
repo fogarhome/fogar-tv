@@ -179,7 +179,7 @@ test('orden pair: comprueba que es un Fogar, canjea, guarda y conecta; la clave 
     const r = await run({ op: 'pair', host: g.host, code: '123456' });
     assert.deepEqual(r, { status: 'ok', name: 'green-house', host: '127.0.0.1', manual: false, events: 'off' });
     assert.ok(!JSON.stringify(r).includes('clave-secreta'));
-    assert.deepEqual(store.load(), { url: `ws://${g.host}/ws/stream`, key: 'clave-secreta', name: 'green-house', manual: false });
+    assert.deepEqual(store.load(), { url: `ws://${g.host}/ws/stream`, key: 'clave-secreta', name: 'green-house', manual: false, hold: false });
     assert.equal(made.at(-1).o.key, 'clave-secreta');
     assert.equal((await run({ op: 'pair', host: g.host, code: '123456', typed: true })).manual, true, 'escrita a mano: manual');
     assert.match((await run({ op: 'pair', host: '127.0.0.1:1', code: '123456' })).error, /No encuentro Fogar/);

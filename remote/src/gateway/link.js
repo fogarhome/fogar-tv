@@ -10,7 +10,7 @@
 // Estados: checking (aún sin comprobar), unpaired (sin clave), ok, unreachable (no responde; la clave se conserva),
 // incompatible (el gateway habla otro protocolo: hay que actualizar la tele; la clave se conserva), refused (responde pero
 // no deja usar el agente: lo arregla el admin del gateway) y revoked (rechazó la clave: se borra la
-// guardada). Comprobar no cambia nada; emparejar u olvidar, solo a petición. Una sesión que se cierra tras estar lista
+// guardada y queda en espera, `hold`). Comprobar no cambia nada; emparejar u olvidar, solo a petición. Una sesión que se cierra tras estar lista
 // (el Gateway cierra las inactivas a los 5 min) no cambia el estado ni reconecta: lo hará el siguiente ensure().
 const { createGatewayClient } = require('./client');
 const { createEventsClient } = require('./events');
@@ -92,7 +92,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
   function onRejected() {
     rejected = true;
     log.warn('gateway: el Gateway rechazó la clave');
-    if (fromStore) store.save({ key: '' });                // ya no vale: se borra (la de screen.env no se puede)
+    if (fromStore) store.save({ key: '', hold: true });    // ya no vale: se borra (la de screen.env no se puede) y no se empareja sola
     set('revoked');
   }
 
@@ -135,9 +135,11 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     /** @param {(ev: any) => void} fn */ onEvents(fn) { evSubs.add(fn); return () => { evSubs.delete(fn); }; },
     close() { if (client) client.close(); },
     /** Emparejada: guarda la conexión nueva y cambia de cliente. @param {{ url: string, key: string, name?: string, manual?: boolean }} c */
-    use(c) { store.save({ url: c.url, key: c.key, name: c.name || '', manual: !!c.manual }); rebuild(); return check(); },
-    /** Olvida la clave (la dirección escrita a mano se conserva). */
-    forget() { store.save({ key: '', name: '' }); rebuild(); },
+    use(c) { store.save({ url: c.url, key: c.key, name: c.name || '', manual: !!c.manual, hold: false }); rebuild(); return check(); },
+    /** Olvida la clave (la dirección escrita a mano se conserva) y deja la tele en espera: no se empareja sola al arrancar. */
+    forget() { store.save({ key: '', name: '', hold: true }); rebuild(); },
+    /** ¿Se quitó la conexión a propósito (olvidada o rechazada)? Entonces el emparejado automático no la rehace. */
+    held: () => store.load().hold,
     /** Lo que ven todos los mandos: nunca la clave ni la dirección. */
     status: () => ({ status, name }),
     /** Para el admin: además, el equipo y si la dirección se escribió a mano. */

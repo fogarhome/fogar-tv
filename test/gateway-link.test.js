@@ -34,12 +34,14 @@ function fakes() {
 
 test('store: sanea gateway.json, guarda con 0600 y mezcla los cambios', () => {
   const s = tmpStore();
-  assert.deepEqual(s.load(), { url: '', key: '', name: '', manual: false });
+  assert.deepEqual(s.load(), { url: '', key: '', name: '', manual: false, hold: false });
   s.save({ url: 'ws://gw:8004/ws/stream', key: 'k1', name: 'green-house' });
   assert.equal(fs.statSync(s.file).mode & 0o777, 0o600);
-  assert.deepEqual(s.save({ key: '' }), { url: 'ws://gw:8004/ws/stream', key: '', name: 'green-house', manual: false });
-  fs.writeFileSync(s.file, JSON.stringify({ url: 'http://no-ws', key: 3, manual: 'yes' }));
-  assert.deepEqual(s.load(), { url: '', key: '', name: '', manual: false });
+  assert.deepEqual(s.save({ key: '' }), { url: 'ws://gw:8004/ws/stream', key: '', name: 'green-house', manual: false, hold: false });
+  fs.writeFileSync(s.file, JSON.stringify({ url: 'http://no-ws', key: 3, manual: 'yes', hold: 'yes' }));
+  assert.deepEqual(s.load(), { url: '', key: '', name: '', manual: false, hold: false });
+  fs.writeFileSync(s.file, JSON.stringify({ hold: true }));
+  assert.equal(s.load().hold, true, 'hold solo vale si es true de verdad');
 });
 
 test('sin dirección o sin clave: unpaired, y todo se comporta como un gateway caído', async () => {
@@ -106,7 +108,7 @@ test('use(): cliente nuevo con la clave nueva, el viejo se cierra y los oyentes 
   l.on(ev => got.push(ev.type));
   assert.equal(await l.use({ url: 'ws://gw/ws/stream', key: 'k2', name: 'gh' }), 'ok');
   assert.equal(l.key(), 'k2');
-  assert.deepEqual(s.load(), { url: 'ws://gw/ws/stream', key: 'k2', name: 'gh', manual: false });
+  assert.deepEqual(s.load(), { url: 'ws://gw/ws/stream', key: 'k2', name: 'gh', manual: false, hold: false });
   const first = f.made[0];
   first.emit({ type: 'token' });
   await l.use({ url: 'ws://otro/ws/stream', key: 'k3' });
@@ -125,7 +127,7 @@ test('forget(): borra la clave, conserva la dirección escrita a mano y pasa a u
   l.forget();
   assert.equal(l.status().status, 'unpaired');
   assert.equal(f.made[0].closed, true);
-  assert.deepEqual(s.load(), { url: 'ws://gw/ws/stream', key: '', name: '', manual: true });
+  assert.deepEqual(s.load(), { url: 'ws://gw/ws/stream', key: '', name: '', manual: true, hold: true });
 });
 
 test('una sesión que se cierra tras estar lista (inactividad) no cambia el estado ni reconecta', async () => {
@@ -343,4 +345,62 @@ test('un cliente de /events que se para solo (stopped) se suelta y el siguiente 
   f.made[0].next = 'ok';
   await l.ensure();
   assert.equal(e.made.length, 2);
+});
+
+const { createAutoPair } = require(path.join(__dirname, '..', 'remote', 'src', 'gateway', 'autopair'));
+/** Emparejado automático sobre un enlace de verdad: pairLocal falso que «empareja» con link.use(). */
+function autoOver(l) {
+  const calls = { n: 0 };
+  const pairLocal = async () => { calls.n++; await l.use({ url: 'ws://127.0.0.1:8004/ws/stream', key: 'k-nueva', name: 'gh' }); return l.info(); };
+  return { ap: createAutoPair({ link: l, pairLocal, log: { info() {}, warn() {} } }), calls };
+}
+
+test('forget() deja la tele en espera (hold): tras reiniciar, el emparejado automático no vuelve a emparejar (I2)', async () => {
+  const s = paired();
+  const f = fakes();
+  createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make }).forget();
+  assert.equal(s.load().hold, true);
+  const l2 = createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make });   // «reinicio»
+  assert.equal(l2.status().status, 'unpaired');
+  assert.equal(l2.held(), true);
+  const { ap, calls } = autoOver(l2);
+  assert.equal(await ap.once(), 'skipped');
+  assert.equal(calls.n, 0);
+});
+
+test('clave rechazada (onRejected) → hold, y se conserva al reiniciar (I2)', async () => {
+  const s = paired();
+  const f = fakes();
+  const l = createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make });
+  f.made[0].next = 'reject';
+  await l.ensure();
+  assert.equal(l.status().status, 'revoked');
+  assert.equal(s.load().hold, true);
+  const l2 = createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make });
+  assert.equal(l2.status().status, 'unpaired');
+  const { ap, calls } = autoOver(l2);
+  assert.equal(await ap.once(), 'skipped');
+  assert.equal(calls.n, 0);
+});
+
+test('use() (emparejar a mano) quita el hold aunque estuviera puesto (I2)', async () => {
+  const s = paired();
+  const f = fakes();
+  const l = createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make });
+  l.forget();
+  assert.equal(l.held(), true);
+  assert.equal(await l.use({ url: 'ws://gw/ws/stream', key: 'k2', name: 'gh' }), 'ok');
+  assert.equal(l.held(), false);
+  assert.equal(s.load().hold, false);
+});
+
+test('sin gateway.json no hay hold y el emparejado automático empareja (I2)', async () => {
+  const s = tmpStore();
+  const f = fakes();
+  const l = createGatewayLink({ store: s, agent: 'a', log: nolog, makeClient: f.make });
+  assert.equal(l.held(), false);
+  const { ap, calls } = autoOver(l);
+  assert.equal(await ap.once(), 'paired');
+  assert.equal(calls.n, 1);
+  assert.equal(s.load().key, 'k-nueva');
 });
