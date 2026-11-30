@@ -212,7 +212,7 @@ gw.check();
 const autoPair = createAutoPair({ link: gw, pairLocal: gateway.pairLocal, log });
 if (CFG.AUTOPAIR) autoPair.start();
 // avisos que la tele no pudo enseñar (los apunta la tarea del aviso; el mando los lista con la orden `missed`)
-const missed = createMissed({ store: createJsonStore(CFG.FILES.missed, { fallback: [] }),
+const missed = createMissed({ store: createJsonStore(CFG.FILES.missed, { fallback: [] }), log,
   onChange: () => { broadcast(); /* TODO(reposo): aquí se refrescará el icono del reposo (idle) */ } });
 const speaker = createSpeaker({ runtimeDir: CFG.XDG_RUNTIME_DIR, cmd: CFG.SPEAKER_CMD, log });
 // baja solo el stream de Spotify mientras habla un aviso (lo usará el aviso: duck.down() antes de la voz, duck.up() al acabar)

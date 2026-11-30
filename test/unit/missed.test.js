@@ -78,3 +78,37 @@ test('missed: la orden missed lista y marca vista con permiso agent', async () =
   assert.deepEqual(await cmd.run({ op: 'seen' }), { ok: 1 });
   assert.equal(m.count(), 0);
 });
+
+test('missed: un disco que falla no tira add ni seen, avisa y no loguea el texto', () => {
+  let n = 0; const logs = [];
+  const store = { load: () => [], save() { throw new Error('EROFS: read-only'); } };
+  const m = createMissed({ store, now: () => 1, onChange: () => n++, log: { warn: s => logs.push(String(s)), info: s => logs.push(String(s)) } });
+  assert.doesNotThrow(() => m.add({ text: 'SECRETO-DEL-HOGAR', conversation: 'c' }));
+  assert.equal(m.list().length, 1);
+  assert.equal(n, 1);
+  assert.ok(logs.length > 0);
+  assert.ok(!logs.join('').includes('SECRETO-DEL-HOGAR'));
+  assert.doesNotThrow(() => m.seen());
+  assert.equal(m.list().length, 0);
+  assert.equal(n, 2);
+  assert.ok(!logs.join('').includes('SECRETO-DEL-HOGAR'));
+});
+
+test('missed: lo leído del disco se sanea (tipos, texto, fechas, 5 últimos) y nunca tira', () => {
+  const NOW = 1e12;
+  const from = raw => createMissed({ store: { load: () => raw, save() {} }, now: () => NOW });
+  for (const raw of [null, undefined, 'x', 7, { a: 1 }, [null, 3, 'x', {}]]) {
+    const m = from(raw);
+    assert.equal(m.count(), 0);
+    assert.deepEqual(m.list(), []);
+    assert.doesNotThrow(() => m.add({ text: 'a', conversation: 'c' }));
+  }
+  const bad = from([{ at: NOW }, { text: 'sin at' }, { text: 'nan', at: NaN }, { text: 'inf', at: Infinity }, { text: 'str', at: '5' }]);
+  assert.equal(bad.count(), 0);
+  assert.equal(from([{ text: 'futuro', at: NOW + 3600e3, conversation: 'c' }]).count(), 0, 'fecha futura: fuera');
+  assert.equal(from([{ text: 'ok', at: NOW + 1000, conversation: 'c' }]).count(), 1, 'un poco de adelanto se tolera');
+  assert.equal(from([{ text: 'x'.repeat(5000), at: NOW, conversation: 'c' }]).list()[0].text.length, 2000);
+  assert.equal(from([{ text: 'a', at: NOW, conversation: 42 }, { text: 'b', at: NOW - 1 }]).list().every(x => x.conversation === ''), true);
+  const many = Array.from({ length: 8 }, (_, i) => ({ text: 't' + i, at: NOW - 100 + i, conversation: 'c' }));
+  assert.deepEqual(from(many).list().map(x => x.text), ['t7', 't6', 't5', 't4', 't3']);
+});

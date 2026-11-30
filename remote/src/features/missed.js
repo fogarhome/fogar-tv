@@ -8,16 +8,23 @@
 const MAX = 5, MAX_TEXT = 2000, TTL = 24 * 3600e3;
 
 /**
- * @param {{ store: { load: () => any, save: (v: any) => void }, now?: () => number, onChange?: () => void }} deps
+ * @param {{ store: { load: () => any, save: (v: any) => void }, now?: () => number, onChange?: () => void, log?: { warn: (m: string) => void } }} deps
  */
-function createMissed({ store, now = Date.now, onChange = () => {} }) {
+function createMissed({ store, now = Date.now, onChange = () => {}, log = { warn() {} } }) {
   /** @typedef {{ text: string, at: number, conversation: string }} Item */
   /** @type {Item[] | null} */
   let items = null; // más nuevo primero; se lee una vez
   const load = () => items || (items = (() => {
-    const r = store.load();
-    return Array.isArray(r) ? r.filter(x => x && typeof x.at === 'number' && typeof x.text === 'string').slice(0, MAX) : [];
+    let r; try { r = store.load(); } catch { r = null; }
+    if (!Array.isArray(r)) return [];
+    const t = now();
+    return r
+      .filter(x => x && typeof x.text === 'string' && Number.isFinite(x.at) && x.at <= t + 60_000)
+      .map(x => ({ text: x.text.slice(0, MAX_TEXT), at: x.at, conversation: typeof x.conversation === 'string' ? x.conversation : '' }))
+      .sort((p, q) => q.at - p.at).slice(0, MAX);
   })());
+  /** Guarda sin tirar al que llama: con el disco lleno o de solo lectura, la lista sigue en memoria. Solo se registra el código. */
+  const persist = () => { try { store.save(items); } catch (e) { log.warn('avisos sin ver: no se pudo guardar (' + ((e && /** @type {any} */ (e).code) || 'error') + '), ' + (items ? items.length : 0) + ' en memoria'); } };
   /** Lo vigente (menos de 24 h). */
   const fresh = () => { const t = now(); return load().filter(x => t - x.at <= TTL); };
 
@@ -25,10 +32,10 @@ function createMissed({ store, now = Date.now, onChange = () => {} }) {
   function count() { return fresh().length; }
   function add(/** @type {{ text: string, conversation: string }} */ e) {
     items = [{ text: String(e.text ?? '').slice(0, MAX_TEXT), at: now(), conversation: String(e.conversation ?? '') }, ...fresh()].slice(0, MAX);
-    store.save(items);
+    persist();
     onChange();
   }
-  function seen() { items = []; store.save(items); onChange(); }
+  function seen() { items = []; persist(); onChange(); }
 
   return {
     add, list, count, seen,
