@@ -9,12 +9,14 @@
 // pararse o con un error, todo a la vista.
 import { $, el } from '../core/dom.js';
 import { cmd, rpc, onWs } from '../core/api.js';
+import { on } from '../core/store.js';
 import { buzz } from '../ui/haptics.js';
 import { openSheet, closeSheet, isOpen } from '../ui/sheets.js';
 import { voice, audioCtx, ensureAudioCtx, outSel, interruptOn, latchedNow } from './voice.js';
 import { createPcmPlayer } from './pcm-player.js';
 import { talkForm } from './talkform.js';
 import { lineInit, lineStage, lineWake } from './linea.js';
+import { agoLabel } from './recents.js';
 
 const QUIT_MS = 5000;                                   // lo que tarda la tele en quitar la respuesta cuando no sonó allí
 const STOPPED = 'Parado.';
@@ -219,10 +221,45 @@ function stop() {
   rpc({ t: 'stop' }).then(r => { if (me === asked && r && r.error && r.error !== 'sin respuesta') fail(r.error, false); });   // con otra pregunta ya en vuelo, no la pisa
 }
 
+// ── avisos de Fogar que la tele no pudo enseñar (sin ver): un icono junto al acceso al agente, sin palabras; al tocarlo, la
+// lista (texto y hora) con «Descartar». El estado de la tele trae solo `unseen` (booleano); el texto sale de la orden `missed`
+let unseen = false, perm = '';                           // hay avisos sin ver y el permiso del agente de este móvil
+/** El indicador, solo con avisos y con permiso del agente (el resto del agente se oculta con P.agent === 'off').
+ *  @param {boolean | undefined} un @param {string} [p] */
+export function paintUnseen(un, p = perm) { $('#avI').hidden = !(un === true && p !== 'off'); }
+function emptyList(t) { const box = $('#avL'); box.textContent = ''; box.append(el('div', 'spEmpty', t)); $('#avSeen').hidden = true; }
+let listed = 0;                                          // número de la petición de la lista: la respuesta de una ya sustituida no se pinta
+/** La lista de avisos perdidos, del más nuevo al más viejo (como llega); el texto va con textContent. @param {typeof rpc} [call] */
+export async function loadMissed(call = rpc) {
+  const me = ++listed;
+  emptyList('Cargando…');
+  /** @type {any} */ let r = null;
+  try { r = await call({ t: 'missed', op: 'list' }); } catch { r = null; }
+  if (me !== listed) return;
+  if (!r || r.error) return emptyList((r && r.error) || 'No he podido cargar los avisos');
+  const items = Array.isArray(r.items) ? r.items : [];
+  if (!items.length) return emptyList('Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.');
+  const box = $('#avL'); box.textContent = '';
+  for (const it of items) {
+    const row = el('div', 'spIt avIt'), tx = el('div', 'tx');
+    tx.append(el('div', 'avT', String(it.text || '')), el('div', 'b', agoLabel(Number(it.at) || Date.now(), Date.now())));
+    row.append(tx); box.append(row);
+  }
+  $('#avSeen').hidden = false;
+}
+/** «Descartar»: los marca vistos (el servidor avisa a todos los mandos y a la tele) y vacía la lista. @param {typeof rpc} [call] */
+export async function discardMissed(call = rpc) {
+  listed++;                                              // una lista que aún venga ya no se pinta encima
+  /** @type {any} */ let r = null;
+  try { r = await call({ t: 'missed', op: 'seen' }); } catch { return emptyList('No he podido descartar los avisos'); }
+  if (r && r.error) return emptyList(r.error);
+  emptyList('Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.');
+}
+
 export const agent = {
   name: 'agent',
   msgs: { talk: onTalk },
-  sheets: { agS: {
+  sheets: { avS: { open: () => loadMissed() }, agS: {
     open() {
       const agin = $('#agin'); agin.value = ''; if (!mic) agin.focus(); $('#shade').classList.add('vz');   // con micro, sin teclado encima dla línea
       headRest();
@@ -231,8 +268,11 @@ export const agent = {
     },
     close() { voice.close(); $('#shade').classList.remove('vz', 'think'); queueMicrotask(lineWake); },
   } },
-  clicks: { ag: () => openSheet('agS') },
+  clicks: { ag: () => openSheet('agS'), av: () => openSheet('avS') },
   init() {
+    on('state', st => { unseen = !!(st && st.unseen === true); paintUnseen(unseen); });
+    on('me', j => { perm = (j && j.perms && j.perms.agent) || ''; paintUnseen(unseen); });
+    $('#avSeen').addEventListener('click', () => { buzz(8); discardMissed(); });
     const agin = $('#agin');
     stage('idle');
     talkForm.init();

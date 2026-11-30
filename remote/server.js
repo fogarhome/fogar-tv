@@ -26,8 +26,10 @@ const { createAndroidTv } = require('./src/tv/android-tv');
 const { createGatewayLink } = require('./src/gateway/link');
 const { createGatewayStore } = require('./src/gateway/store');
 const { createGatewayFeature } = require('./src/features/gateway');
+const { createAutoPair } = require('./src/gateway/autopair');
 const createTalk = require('./src/features/talk');
 const { createSpeaker } = require('./src/tv/speaker');
+const { createDuck } = require('./src/tv/duck');
 const { createTalkView } = require('./src/tv/talk-view');
 const { FORM_BINDING } = require('./src/tv/agent-contract');
 const { stageOf } = require('./src/tv/agent-form');
@@ -37,6 +39,8 @@ const createControl = require('./src/features/control');
 const createSpotify = require('./src/features/spotify');
 const createIdle = require('./src/features/idle');
 const createUsage = require('./src/features/usage');
+const createMissed = require('./src/features/missed');
+const createNotices = require('./src/features/notices');
 const createNetflix = require('./src/features/netflix');
 const { createWatch, intentOf } = require('./src/features/netflix-watch');
 const createYoutube = require('./src/features/youtube');
@@ -49,6 +53,7 @@ const { createHttp } = require('./src/transport/http');
 const { createStatic, manifestRoute } = require('./src/transport/static');
 const createApiRoutes = require('./src/transport/api');
 const { listen } = require('./src/transport/listen');
+const { shutdown } = require('./src/core/shutdown');
 
 const CFG = loadConfig();
 const { ROOT, PUB, PORT, CDP_PORT, DEBUG, NO_POINTER, SELF } = CFG;
@@ -65,8 +70,12 @@ const sessions = createSessions({ clients: ws.clients, acc: () => acc });
 const { devOf, meOf } = sessions;
 let cdp = null;
 // el ambiente lo pone el reposo, que se crea más abajo (solo se pide al difundir, cuando ya existe)
-const tv = createTvState({ cdpUp: () => !!(cdp && cdp.ready && cdp.session), clients: ws.clients, ambient: () => idle.ambient(),
-  gateway: () => gw.status() });
+const cdpUp = () => !!(cdp && cdp.ready && cdp.session);   // Chrome (la pantalla) conectado: el estado y los avisos
+// los avisos sin ver se crean más abajo (después del reposo, que ya los consulta al arrancar): hasta entonces, ninguno
+/** @type {ReturnType<typeof createMissed> | null} */ let missed = null;
+const unseen = () => !!missed && missed.count() > 0;      // el estado de la tele y el icono del reposo (solo el booleano)
+const tv = createTvState({ cdpUp, clients: ws.clients, ambient: () => idle.ambient(),
+  gateway: () => gw.status(), unseen });
 const { state, publicState, broadcast } = tv;
 
 // ───────────────────────── Chrome (CDP): lo que pasa en la pestaña activa se reparte entre las capacidades
@@ -193,7 +202,7 @@ const idle = createIdle({
   recents: () => usage.recents(), forget: key => usage.forget(key),
   onRecent: r => (r.src === 'netflix' ? netflix.play({ id: r.url.split('/watch/')[1], title: r.title })
     : r.src === 'spotify' ? spotify.spotify({ a: 'uri', uri: r.url }) : control.nav(r.url)),
-  stageKind: () => stage.stage.kind, onAmbient: () => broadcast(), log: log.info,
+  stageKind: () => stage.stage.kind, onAmbient: () => broadcast(), unseen, log: log.info,
   // OK en el inicio (A2): la tarjeta de Netflix retoma esa serie; la de Spotify (o «ahora suena») pausa o reanuda
   onFocusOk: (src, b) => (src === 'netflix' ? netflix.play({ id: String(b.items[0].id), title: b.items[0].title })
     : spotify.spotify({ a: b ? (b.state === 'playing' ? 'pause' : 'play') : 'playpause' })), nfxRecent: () => { const l = netflix.last(); return l ? { at: l.at, items: nfxWatch.forIdleLast(l) } : null; },
@@ -205,7 +214,16 @@ const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR
 gwKey = gw.key;
 const gateway = createGatewayFeature({ link: gw, name: CFG.NAME, agent: CFG.AGENT, port: CFG.GATEWAY_PORT, log });
 gw.check();
+// sin clave y con un gateway en este equipo, la tele se empareja sola (solo 127.0.0.1; con clave, revocada, olvidada o con
+// una dirección escrita a mano no toca nada). Arranca cuando el servidor ya escucha en 127.0.0.1 (abajo, en listen): una
+// segunda instancia que no puede escuchar no crea un cliente en el gateway
+const autoPair = createAutoPair({ link: gw, pairLocal: gateway.pairLocal, log, port: CFG.GATEWAY_PORT, name: CFG.NAME });
+// avisos que la tele no pudo enseñar (los apunta la tarea del aviso; el mando los lista con la orden `missed`)
+missed = createMissed({ store: createJsonStore(CFG.FILES.missed, { fallback: [] }), log,
+  onChange: () => { broadcast(); idle.refresh(); } });   // el mando y el icono del reposo (solo el booleano)
 const speaker = createSpeaker({ runtimeDir: CFG.XDG_RUNTIME_DIR, cmd: CFG.SPEAKER_CMD, log });
+// baja solo el stream de Spotify mientras habla un aviso (duck.down() antes de la voz, duck.up() al acabar o cortarse)
+const duck = createDuck({ runtimeDir: CFG.XDG_RUNTIME_DIR, log });
 // la conversación en la tele (public/tv-agent.js, se inyecta una vez por página). `context` se lee en cada pintada:
 // `page` (URL, escenario, reposo) decide el formato (src/tv/agent-form.js: app de contenido → píldora) y `playback`
 // (vídeo grande que avanza, de page-poll; no `media`, que salta con un tráiler) es la reserva y el tinte. El escenario
@@ -235,6 +253,20 @@ async function pauseMedia() {
 }
 const tele = androidTv ? createTele({ tv: androidTv, state, broadcast, watched: () => ws.clients().size > 0, pause: pauseMedia, onOff: () => idle.fresh(), log }) : null;
 const talk = createTalk({ gw, cfg: CFG, media: () => state.media, view: talkView, speaker, log });
+// avisos del agente (y turnos de otros aparatos) que llegan por /events: tarjeta, voz o «sin ver», según cómo esté la tele
+// al llegar (src/features/notice-policy.js); con Chrome caído (screen) no se puede pintar y va a «sin ver». Spotify
+// «suena» si el último «ahora suena» (el de nowplaying.js, el que usa el reposo) dice que suena en este altavoz
+// (spotifyd); la hora es la local de TV_TZ. Esperan mientras haya un turno propio o su voz siga sonando.
+const noticeHour = () => {
+  try { return Number(new Intl.DateTimeFormat('en-GB', { timeZone: CFG.PLACE.tz, hour: 'numeric', hourCycle: 'h23' }).format(new Date())) % 24; }
+  catch { return new Date().getHours(); }
+};
+const notices = createNotices({ link: gw, night: CFG.NOTICE_NIGHT, view: talkView, speaker, duck, missed, log, busy: () => talk.engaged(),
+  policyCtx: () => {
+    const n = spotify.now.get();
+    return { known: !!CFG.ADB, power: state.tv ? state.tv.power : null, src: state.tv ? state.tv.src : null, media: state.media,
+      music: !!(n && n.playing && n.device && n.device.name === CFG.SP_DEVICE), hour: noticeHour(), screen: cdpUp() };
+  } });
 
 // ───────────────────────── órdenes: cada una con su permiso al lado, en su capacidad
 const commands = createCommands({ permsOf: acc.permsOf, onUse: () => idle.touch(), log });
@@ -245,7 +277,7 @@ const netflixCommands = netflix.commands.map(c => ({ ...c, run: (/** @type {any}
 } }));
 // con la tele por ADB, lo que necesita la pantalla pone antes Fogar TV delante (encender o volver de Tele)
 const screen = tele ? (/** @type {any[]} */ l) => tele.withScreen(l, createTele.SCREEN) : (/** @type {any[]} */ l) => l;
-for (const list of [talk.commands, gateway.commands, netflixCommands, youtube.commands, stage.commands, keyboard.commands, control.commands, spotify.commands, idle.commands,
+for (const list of [talk.commands, gateway.commands, netflixCommands, youtube.commands, stage.commands, keyboard.commands, control.commands, spotify.commands, idle.commands, missed.commands,
   createAccessCommands({ acc, meOf }), tv.commands, ...(tele ? [tele.commands] : [])]) commands.register(screen(list));
 
 /** Una orden del mando (sock), de la API o del MCP (ctx.dev), con los permisos de su dispositivo. */
@@ -291,7 +323,7 @@ const onUpgrade = ws.wire({
 
 // ───────────────────────── arranque
 acc.start();
-listen({ port: PORT, handler, onUpgrade, log });
+listen({ port: PORT, handler, onUpgrade, log, onListening: () => { if (CFG.AUTOPAIR) autoPair.start(); } });
 ws.start();
 pagePoll.start();
 cdp.connect();
@@ -304,4 +336,5 @@ if (tele) {
     .then(v => { if (!v) log.info('tele: PipeWire no responde (¿sin salida de audio?): no se ha dejado al 100 % sin silencio'); });
   tele.start();
 }
-process.on('SIGTERM', () => { androidTv?.close(); process.exit(0); });
+// al apagar, la música vuelve antes de salir (con tope de 1,5 s): un reinicio durante un aviso no la deja baja
+process.on('SIGTERM', () => { shutdown({ autoPair, notices, duck, androidTv, log, exit: code => process.exit(code) }); });

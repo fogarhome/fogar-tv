@@ -7,7 +7,7 @@ const path = require('node:path');
 const { WebSocketServer } = require(path.join(__dirname, '..', 'remote', 'node_modules', 'ws'));
 const { createGatewayClient } = require(path.join(__dirname, '..', 'remote', 'src', 'gateway', 'client'));
 
-const HANDSHAKE = { client_key: 'k', input_mode: 'audio', output_mode: ['audio', 'text', 'status'], capabilities: ['screen', 'speaker'], agent: 'salon' };
+const HANDSHAKE = { token: 'k', protocol: 5, input_mode: 'audio', output_mode: ['audio', 'text', 'status'], capabilities: ['screen', 'speaker'], agent: 'salon' };
 const nolog = { info() {}, warn() {}, error() {}, debug() {} };
 
 /** Gateway falso: guarda lo que recibe y deja que cada prueba decida qué contesta. @param {(ws: any, n: number) => void} [onConn] */
@@ -23,7 +23,7 @@ async function fake(onConn) {
   f.stop = async () => { for (const c of wss.clients) c.terminate(); await new Promise(r => wss.close(r)); };
   return f;
 }
-const ready = ws => ws.send(JSON.stringify({ type: 'ready', session_id: 's', agent: 'salon' }));
+const ready = ws => ws.send(JSON.stringify({ type: 'ready', protocol: 5, session_id: 's', agent: 'salon', conversation: { id: 'c1' } }));
 const mk = (f, o = {}) => createGatewayClient({ url: f.url, key: 'k', agent: 'salon', log: nolog, ...o });
 const until = async (fn, ms = 2000) => { const t = Date.now(); while (!fn()) { if (Date.now() - t > ms) throw new Error('timeout'); await new Promise(r => setTimeout(r, 5)); } };
 
@@ -161,8 +161,8 @@ test('cierre inesperado (también 1000) → down, isReady() false, y el siguient
     assert.equal(c.isReady(), false);
     assert.equal(await c.ensure(), true);
     assert.equal(f.conns.length, 2);
-    await until(() => f.got.filter(g => g.client_key).length === 2);
-    assert.deepEqual(f.got.filter(g => g.client_key), [HANDSHAKE, HANDSHAKE]);
+    await until(() => f.got.filter(g => g.token).length === 2);
+    assert.deepEqual(f.got.filter(g => g.token), [HANDSHAKE, HANDSHAKE]);
     assert.equal(evs.filter(t => t === 'down').length, 1);
   } finally { c.close(); await f.stop(); }
 });
@@ -217,6 +217,73 @@ test('con la sesión abierta: 4200 → rejected y down; 4020 → refused y down;
       assert.equal(await c.ensure(), true);
       await until(() => got.includes('down'));
       assert.deepEqual(got, want, String(code));
+    } finally { c.close(); await f.stop(); }
+  }
+});
+
+test('cierre 4003 en el handshake emite incompatible y ensure() da false', async () => {
+  const f = await fake(ws => ws.close(4003, 'protocol not supported'));
+  const c = mk(f), got = [];
+  c.on(ev => got.push(ev.type));
+  try {
+    assert.equal(await c.ensure(), false);
+    assert.deepEqual(got, ['incompatible']);
+  } finally { c.close(); await f.stop(); }
+});
+
+test('cierre 4011 en el handshake emite refused con el reason', async () => {
+  const f = await fake(ws => ws.close(4011, 'missing conversations:write'));
+  const c = mk(f), got = [];
+  c.on(ev => got.push(ev));
+  try {
+    assert.equal(await c.ensure(), false);
+    assert.deepEqual(got, [{ type: 'refused', reason: 'missing conversations:write' }]);
+  } finally { c.close(); await f.stop(); }
+});
+
+test('cierre 4011 con la sesión abierta emite refused y después down', async () => {
+  const f = await fake(ws => { ready(ws); setTimeout(() => ws.close(4011, 'scope'), 20); });
+  const c = mk(f), got = [];
+  c.on(ev => got.push(ev.type));
+  try {
+    assert.equal(await c.ensure(), true);
+    await until(() => got.includes('down'));
+    assert.deepEqual(got, ['refused', 'down']);
+  } finally { c.close(); await f.stop(); }
+});
+
+test('1000 y 1012 con la sesión abierta emiten solo down', async () => {
+  for (const code of [1000, 1012]) {
+    const f = await fake(ws => { ready(ws); setTimeout(() => ws.close(code, ''), 20); });
+    const c = mk(f), got = [];
+    c.on(ev => got.push(ev.type));
+    try {
+      assert.equal(await c.ensure(), true);
+      await until(() => got.includes('down'));
+      assert.deepEqual(got, ['down'], String(code));
+    } finally { c.close(); await f.stop(); }
+  }
+});
+
+test('conversation() da el id de ready y null tras cerrar', async () => {
+  const f = await fake(ready);
+  const c = mk(f);
+  try {
+    assert.equal(c.conversation(), null);
+    assert.equal(await c.ensure(), true);
+    assert.equal(c.conversation(), 'c1');
+    c.close();
+    assert.equal(c.conversation(), null);
+  } finally { c.close(); await f.stop(); }
+});
+
+test('conversation() es null si ready no trae conversation o no es un objeto', async () => {
+  for (const conversation of [undefined, 'x', null, [1], {}]) {
+    const f = await fake(ws => ws.send(JSON.stringify({ type: 'ready', protocol: 5, conversation })));
+    const c = mk(f);
+    try {
+      assert.equal(await c.ensure(), true);
+      assert.equal(c.conversation(), null);
     } finally { c.close(); await f.stop(); }
   }
 });

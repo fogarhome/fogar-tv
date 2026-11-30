@@ -26,20 +26,38 @@ function endpoints(input, port = PORT) {
   return { http: `${tls ? 'https' : 'http'}://${hp}`, ws: `${tls ? 'wss' : 'ws'}://${hp}/ws/stream`, host: u.hostname };
 }
 
+/** ¿Es este equipo? (en él el gateway va por http plano). @param {string} host */
+const isLoopback = host => host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
+
 /**
- * ¿Hay un Fogar ahí? @param {string} input @param {{ port?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} [o]
- * @returns {Promise<{ http: string, ws: string, host: string, name: string, version: string } | null>}
+ * ¿Hay un Fogar ahí? Un equipo sin esquema que no es este se prueba por https y, si no, por http (en la tailnet el
+ * gateway puede servir https, y entonces http plano contesta 400); con esquema, solo como se escribió. Cada intento
+ * con su plazo. @param {string} input @param {{ port?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} [o]
+ * @returns {Promise<{ http: string, ws: string, host: string, name: string, version: string, pairing: any } | null>}
  */
 async function probe(input, { port = PORT, timeoutMs = 1500, fetchImpl = fetch } = {}) {
-  const e = endpoints(input, port);
-  if (!e) return null;
-  try {
-    const r = await fetchImpl(`${e.http}/.well-known/fogar-gateway`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
-    if (!r.ok) return null;
-    const body = /** @type {any} */ (await r.json());
-    if (!body || body.service !== 'fogar-gateway') return null;
-    return { ...e, name: String(body.name || e.host).slice(0, 80), version: String(body.version || '').slice(0, 40) };
-  } catch { return null; }
+  const raw = String(input || '').trim();
+  const first = endpoints(raw, port);
+  if (!first) return null;
+  const bare = !/^[a-z]+:\/\//i.test(raw);
+  const tries = bare && !isLoopback(first.host) ? [endpoints('https://' + raw, port), first] : [first];
+  for (const e of tries) {
+    if (!e) continue;
+    try {
+      const r = await fetchImpl(`${e.http}/.well-known/fogar-gateway`, { signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
+      if (!r.ok) continue;
+      const body = /** @type {any} */ (await r.json());
+      if (!body || body.service !== 'fogar-gateway') continue;
+      return { ...e, name: String(body.name || e.host).slice(0, 80), version: String(body.version || '').slice(0, 40), pairing: body.pairing ?? null };
+    } catch { /* este intento no ha respondido: se prueba el siguiente */ }
+  }
+  return null;
+}
+
+/** `ws://h:8004/ws/stream` → `http://h:8004` (y `wss` → `https`). @param {string} wsUrl */
+function httpOf(wsUrl) {
+  const u = new URL(wsUrl);
+  return `${u.protocol === 'wss:' ? 'https' : 'http'}://${u.host}`;
 }
 
 /** Equipos en línea de `tailscale status --json` (sin este mismo), por su nombre de MagicDNS. @param {any} st @returns {string[]} */
@@ -70,4 +88,4 @@ async function find({ manual = '', port = PORT, tailscale = tailscaleStatus, pro
   return { found: all.flatMap(g => tag(g, 'tailnet')), manual: false };
 }
 
-module.exports = { PORT, endpoints, probe, tailnetHosts, find };
+module.exports = { PORT, endpoints, probe, httpOf, tailnetHosts, find };

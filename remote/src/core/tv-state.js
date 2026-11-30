@@ -8,18 +8,19 @@ const { WebSocket } = require('ws');
 const hostOf = u => { try { return new URL(u).host; } catch { return ''; } };
 
 /**
- * @param {{ cdpUp: () => boolean, clients: () => Iterable<any>, ambient?: () => any, gateway?: () => any }} o
+ * @param {{ cdpUp: () => boolean, clients: () => Iterable<any>, ambient?: () => any, gateway?: () => any, unseen?: () => boolean }} o
  *   ambient: el del reposo (se crea después), o null si la tele no está en reposo
  *   gateway: estado de la conexión con el Fogar Gateway ({status, name}, sin clave ni dirección; se crea después)
+ *   unseen: ¿hay avisos sin ver? Solo el booleano: el estado llega a todos los mandos, invitados incluidos, y los textos no
  */
-function createTvState({ cdpUp, clients, ambient = () => null, gateway = () => null }) {
+function createTvState({ cdpUp, clients, ambient = () => null, gateway = () => null, unseen = () => false }) {
   // scroll: {pos, size} de 0 a 1, o null
   const state = { title: '', url: '', vol: /** @type {number | null} */ (null), muted: false, media: -1, scroll: /** @type {any} */ (null),
     tv: /** @type {{ power: 'on'|'off'|null, src: 'fogar'|'tv'|null } | null} */ (null) }; // tv: solo con TV_ADB (features/tele.js)
   function publicState() {
     return {
       t: 'state', title: state.title, url: state.url, host: hostOf(state.url),
-      vol: state.vol, muted: state.muted, media: state.media, cdp: cdpUp(), scroll: state.scroll, amb: ambient(), tv: state.tv, gw: gateway(),
+      vol: state.vol, muted: state.muted, media: state.media, cdp: cdpUp(), scroll: state.scroll, amb: ambient(), tv: state.tv, gw: gateway(), unseen: !!unseen(),
     };
   }
   let bTimer = null;

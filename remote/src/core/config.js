@@ -12,6 +12,20 @@ const systemTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().ti
 /** Número de una variable, o null si está vacía o no es un número. @param {string | undefined} v */
 const num = v => (v === undefined || String(v).trim() === '' || !Number.isFinite(Number(v)) ? null : Number(v));
 
+/**
+ * TV_NOTICE_NIGHT ("23-8": de 23:00 a 07:59, cruza la medianoche) → { from, to }. Vacío o inválido = 23-8.
+ * "off" (o una ventana vacía, from = to) = sin noche → null.
+ * @param {string} [v]
+ */
+function noticeNight(v) {
+  const s = String(v || '').trim();
+  if (/^off$/i.test(s)) return null;
+  const m = /^(\d{1,2})-(\d{1,2})$/.exec(s);
+  const from = m ? Number(m[1]) : NaN, to = m ? Number(m[2]) : NaN;
+  if (!(from <= 23 && to <= 23)) return Object.freeze({ from: 23, to: 8 });
+  return from === to ? null : Object.freeze({ from, to });
+}
+
 /** TV_SPEAKER_CMD (palabras separadas por espacios) → lista, o null si está vacío. @param {string} [v] */
 const speakerCmd = v => { const a = String(v || '').trim().split(/\s+/).filter(Boolean); return a.length ? a : null; };
 const noSlash = (/** @type {string} */ s) => s.replace(/\/+$/, '');
@@ -53,6 +67,8 @@ function loadConfig(env = process.env, { hostname = os.hostname() } = {}) {
     STATE_DIR,                                                  // todo el estado: token, *.json y stage/
     STAGE_DIR: path.join(STATE_DIR, 'stage'),
     GATEWAY_URL: (env.TV_GATEWAY_URL || '').trim(),             // Fogar Gateway escrito a mano: ws://<host>:8004/ws/stream; manda sobre gateway.json
+    AUTOPAIR: !/^(0|off|false)$/i.test((env.TV_AUTOPAIR || '').trim()), // emparejarse sola con el gateway de este equipo al arrancar
+    NOTICE_NIGHT: noticeNight(env.TV_NOTICE_NIGHT),             // noche de los avisos: { from, to } (horas; solo tarjeta, sin voz) o null = sin noche
     GATEWAY_PORT: Number(env.TV_GATEWAY_PORT) || 8004,           // puerto del Fogar Gateway al buscarlo (este equipo, tailnet) y por defecto
     GATEWAY_KEY: (env.TV_GATEWAY_KEY || '').trim(),             // shortcut: clave antigua hasta emparejar con el gateway nuevo; luego, solo gateway.json
     SPEAKER_CMD: speakerCmd(env.TV_SPEAKER_CMD),   // altavoz de la tele (stdin = PCM16 24 kHz mono); vacío = pw-cat
@@ -77,6 +93,7 @@ function loadConfig(env = process.env, { hostname = os.hostname() } = {}) {
       idle: path.join(STATE_DIR, 'idle.json'),
       netflix: path.join(STATE_DIR, 'netflix.json'),
       usage: path.join(STATE_DIR, 'usage.json'),             // registro local de lo que estuvo en pantalla (90 días)
+      missed: path.join(STATE_DIR, 'missed.json'),           // avisos del agente que la tele no pudo enseñar (5, 24 h; solo por missed:list)
       watching: path.join(STATE_DIR, 'watching.json'),       // «Seguir viendo» e historial de Netflix (lo lee netflix-watch)
     }),
     // dónde estaba el estado antes de TV_STATE_DIR (lo mueve src/core/state-dir.js al arrancar)

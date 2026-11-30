@@ -70,6 +70,9 @@ Las principales:
 | `TV_PUBLIC_URL`, `TV_ADMIN_URL` | `http://127.0.0.1:8787`, `http://mando.local` | URL pública (vuelta de Spotify) y de los enlaces de admin |
 | `TV_CHROME`, `TV_HOME_URL` | primer Chrome/Chromium, el reposo | Navegador y página de inicio del kiosco |
 | `TV_GATEWAY_URL`, `TV_GATEWAY_KEY`, `TV_AGENT`, `TV_OWNER` | vacía (sin agente), vacía, vacío (lo decide el Gateway), vacío | Fogar Gateway y agente que contesta desde el mando (texto y voz) |
+| `TV_GATEWAY_PORT` | `8004` | Puerto del Fogar Gateway: el que usan el emparejado automático (`127.0.0.1`) y la búsqueda, y el de una dirección escrita sin puerto |
+| `TV_AUTOPAIR` | `1` | Al arrancar sin clave, la tele se empareja sola con el gateway de este equipo (`0`, `off` o `false`: no lo hace) |
+| `TV_NOTICE_NIGHT` | `23-8` | Noche de los avisos del agente (horas locales, «desde-hasta»): solo tarjeta, sin voz; `off`: sin noche |
 | `TV_SPEAKER_CMD` | `pw-cat` | Orden que reproduce el PCM de la respuesta en la tele |
 | `TV_SPOTIFY_DEVICE`, `TV_SPOTIFYD` | `TV_NAME`, `spotifyd` del PATH | Altavoz Spotify Connect |
 | `TV_CITY`, `TV_LAT`, `TV_LON`, `TV_TZ` | vacío, zona del sistema | Tiempo en el reposo: sin latitud y longitud no se pide |
@@ -77,6 +80,45 @@ Las principales:
 
 Tras cambiarla: `systemctl --user restart fogar-tv` (y `fogar-tv-mdns` / `fogar-tv-spotify` si toca); lo
 de la pantalla (salida, escala, Chrome) con `sudo systemctl restart fogar-tv-kiosk`.
+
+## Fogar en la tele: dos conexiones y los avisos
+
+La tele habla con el Fogar Gateway (protocolo 5) por dos conexiones, con **una sola credencial**, el `token` de su
+cliente (el que guarda al emparejar; nunca se enseña):
+
+- **WebSocket** (`/ws/stream`): la conversación por voz del mando. Sube el dictado y baja la respuesta y su audio.
+- **`/events`** (SSE, siempre abierta mientras haya clave): el texto y los **avisos** del agente, también cuando nadie
+  está hablando con la tele. Es lo que hace llegar un aviso.
+
+**Emparejado automático.** Al arrancar, si la tele no tiene clave y hay un gateway en este mismo equipo (`127.0.0.1`),
+se empareja sola con `fogar-gw pair --no-wait` y guarda la clave, sin que nadie pulse nada. Con clave guardada no hace
+nada; y si olvidas la conexión desde el mando o un admin retira la tele del gateway, no se vuelve a emparejar sola (ni
+tras reiniciar): hazlo desde el mando. Se apaga con `TV_AUTOPAIR=0`; el mando sigue pudiendo olvidar y emparejar a mano.
+
+**Quién fija la tele como aparato de avisos.** La tele no puede designarse sola: el dueño (un administrador del hogar)
+debe fijarla como **dispositivo de avisos** en el gateway, desde el panel del gateway. Sin ese paso el texto de un aviso
+llega, pero su voz no suena en ningún sitio. `scripts/doctor.sh` lo recuerda cuando la tele está emparejada.
+
+**Qué hace un aviso** (tarjeta en pantalla, voz, o «sin ver»):
+
+| Situación | Qué hace el aviso |
+|---|---|
+| Con Chrome (la pantalla) caído | No se puede pintar: el aviso va a «sin ver» |
+| Con `TV_ADB`: tele apagada, lectura de la tele ilegible, en TDT o en modo Tele (HDMI) | Fogar TV no está delante: no se pinta nada y el aviso va a «sin ver» |
+| De 23:00 a 8:00 (`TV_NOTICE_NIGHT`), con Fogar TV delante | Nunca habla, solo tarjeta |
+| Netflix o vídeo en marcha, con Fogar TV delante | Solo tarjeta, sin voz |
+| Spotify sonando | Baja la música y habla |
+| En reposo | Habla |
+
+Las reglas de «sin ver» se aplican **las primeras** (Chrome caído antes que todo, también sin `TV_ADB`) y ganan a la de
+la noche: un aviso a las 3 de la madrugada con la tele en TDT va a «sin ver», no a «solo tarjeta». Sin `TV_ADB` se da por
+hecho que Fogar TV está delante, así que, con Chrome en marcha, un aviso nunca va a «sin ver» (no se pueden detectar ni
+el TDT ni el modo Tele).
+
+**Avisos sin ver.** Los últimos 5 avisos perdidos (24 h como máximo; se guardan en `missed.json` del estado) se anuncian
+con un icono discreto, sin texto ni números, en una esquina del reposo de la tele al volver a Fogar TV, y en el mando,
+junto a la cabecera de Fogar: tocarlo abre la lista (texto y hora) y permite **Descartar**. Un aviso que sí se pintó en
+pantalla no entra en la lista.
 
 ## Actualizar
 
@@ -113,7 +155,7 @@ el tiempo a Open-Meteo.
 
 - `node scripts/cdp.js tabs | nav <url> | eval <js> | click <texto>`: habla con el Chrome del kiosco por CDP
   (`--port`, `--tab`; ver `--help`).
-- `scripts/doctor.sh [--since MINUTOS]`: salud de la instalación.
+- `scripts/doctor.sh [--since MINUTOS]`: salud de la instalación (incluye la conexión con Fogar y sus avisos en directo; `reconectando` avisa, no falla; apagados con la tele conectada, falla).
 - `node remote/admin-link.js`: enlace de admin de un solo uso.
 - `npm run sync-plugin`: copia el MCP al plugin tras cambiarlo.
 - `npm run e2e:reposo`, `npm run e2e:mando`: capturas con Playwright ([e2e/README.md](e2e/README.md)).

@@ -29,7 +29,7 @@ async function fakeGw({ service = 'fogar-gateway', code = '123456', status } = {
         const j = JSON.parse(body); got.push(j);
         if (status) return send(status, {});
         if (j.code !== code) return send(400, { detail: 'invalid or expired code' });
-        return send(201, { client_id: 'c1', name: body.name, client_key: 'clave-secreta', gateway: { name: 'green-house', version: '2.0.0' } });
+        return send(201, { client_id: 'c1', name: body.name, token: 'clave-secreta', scopes: j.scopes, gateway: { name: 'green-house', version: '2.0.0' } });
       }
       send(404, {});
     });
@@ -87,12 +87,12 @@ test('find: una dirección a mano es la única (aunque no responda); si no, este
   assert.deepEqual(r.found.map(g => [g.host, g.where]), [['pi', 'tailnet'], ['gh', 'tailnet']]);
 });
 
-test('redeem: manda tipo screen y lo que sabe reproducir; errores claros y genéricos', async () => {
+test('redeem pide scopes [\'conversations:write\'] y lee token: manda tipo screen y lo que sabe reproducir; errores claros y genéricos', async () => {
   const g = await fakeGw();
   const base = `http://${g.host}`;
   try {
     assert.deepEqual(await pair.redeem({ http: base, code: '12 34 56', name: 'Salón' }), { key: 'clave-secreta', name: 'green-house', version: '2.0.0' });
-    assert.deepEqual(g.got[0], { code: '123456', name: 'Salón', client_type: 'screen', output_mode: ['audio', 'text', 'status'] });
+    assert.deepEqual(g.got[0], { code: '123456', name: 'Salón', client_type: 'screen', output_mode: ['audio', 'text', 'status'], scopes: ['conversations:write'] });
     assert.deepEqual(await pair.redeem({ http: base, code: '999999', name: 'x' }), { error: 'Código no válido o caducado' });
     assert.deepEqual(await pair.redeem({ http: base, code: '12', name: 'x' }), { error: 'El código son 6 cifras' });
     assert.equal(g.got.length, 2, 'un código mal formado no llega al gateway');
@@ -102,17 +102,61 @@ test('redeem: manda tipo screen y lo que sabe reproducir; errores claros y gené
   try { assert.match((await pair.redeem({ http: `http://${busy.host}`, code: '123456', name: 'x' })).error, /espera/); } finally { await busy.stop(); }
 });
 
-test('localCode: `fogar-gw --json pair --type screen --name … --no-wait`', async () => {
+test('localCode pasa --scope conversations:write: `fogar-gw --json pair --type screen --name … --no-wait`', async () => {
   let args = null;
   const exec = (cmd, a, o, cb) => { args = [cmd, ...a]; cb(null, JSON.stringify({ id: 'p1', code: '482913', expires_at: 'x' })); };
   assert.deepEqual(await pair.localCode({ name: 'Salón', agent: 'salon', exec }), { code: '482913' });
-  assert.deepEqual(args, ['fogar-gw', '--json', 'pair', '--type', 'screen', '--name', 'Salón', '--agent', 'salon', '--allowed-agent', 'salon', '--no-wait']);
+  assert.deepEqual(args, ['fogar-gw', '--json', 'pair', '--type', 'screen', '--name', 'Salón', '--agent', 'salon', '--allowed-agent', 'salon', '--scope', 'conversations:write', '--no-wait']);
   await pair.localCode({ name: 'Salón', agent: '', exec });
-  assert.deepEqual(args, ['fogar-gw', '--json', 'pair', '--type', 'screen', '--name', 'Salón', '--no-wait'], 'sin agente: lo decide el Gateway');
+  assert.deepEqual(args, ['fogar-gw', '--json', 'pair', '--type', 'screen', '--name', 'Salón', '--scope', 'conversations:write', '--no-wait'], 'sin agente: lo decide el Gateway');
   const missing = (c, a, o, cb) => cb(Object.assign(new Error('x'), { code: 'ENOENT' }), '');
   assert.deepEqual(await pair.localCode({ name: 'x', agent: 'a', exec: missing }), { error: 'fogar-gw no está instalado en este equipo' });
   const junk = (c, a, o, cb) => cb(null, 'no json');
   assert.ok('error' in await pair.localCode({ name: 'x', agent: 'a', exec: junk }));
+});
+
+test('redeem sin token en la respuesta da «El gateway no ha devuelto la clave»', async () => {
+  const fetchImpl = async () => ({ status: 201, json: async () => ({ client_key: 'vieja', gateway: {} }) });
+  assert.deepEqual(await pair.redeem({ http: 'http://x', code: '123456', name: 'x', fetchImpl }), { error: 'El gateway no ha devuelto la clave' });
+});
+
+const wellKnown = () => ({ ok: true, json: async () => ({ service: 'fogar-gateway', version: '5.1.0', instance_id: 'i' }) });
+
+test('probe prueba https antes que http en un host que no es loopback y da wss', async () => {
+  const urls = [];
+  const fetchImpl = async u => { urls.push(u); return String(u).startsWith('https:') ? wellKnown() : { ok: false }; };
+  const g = await discover.probe('green-house', { fetchImpl });
+  assert.deepEqual(urls, ['https://green-house:8004/.well-known/fogar-gateway']);
+  assert.equal(g.http, 'https://green-house:8004');
+  assert.equal(g.ws, 'wss://green-house:8004/ws/stream');
+  urls.length = 0;
+  const onlyHttp = async u => { urls.push(u); if (String(u).startsWith('https:')) throw new Error('tls'); return wellKnown(); };
+  const h = await discover.probe('green-house', { fetchImpl: onlyHttp });
+  assert.deepEqual(urls, ['https://green-house:8004/.well-known/fogar-gateway', 'http://green-house:8004/.well-known/fogar-gateway']);
+  assert.equal(h.ws, 'ws://green-house:8004/ws/stream');
+});
+
+test('probe en 127.0.0.1 y localhost solo prueba http', async () => {
+  for (const host of ['127.0.0.1', 'localhost', '127.0.0.1:9000']) {
+    const urls = [];
+    const g = await discover.probe(host, { fetchImpl: async u => { urls.push(u); return wellKnown(); } });
+    assert.equal(urls.length, 1);
+    assert.ok(urls[0].startsWith('http://'), host);
+    assert.ok(g.ws.startsWith('ws://'));
+  }
+});
+
+test('probe con esquema explícito no prueba el otro', async () => {
+  const urls = [];
+  const fetchImpl = async u => { urls.push(u); return { ok: false }; };
+  assert.equal(await discover.probe('http://green-house:8004', { fetchImpl }), null);
+  assert.equal(await discover.probe('https://green-house:8004', { fetchImpl }), null);
+  assert.deepEqual(urls, ['http://green-house:8004/.well-known/fogar-gateway', 'https://green-house:8004/.well-known/fogar-gateway']);
+});
+
+test('httpOf convierte ws en http y wss en https y quita la ruta', () => {
+  assert.equal(discover.httpOf('ws://h:8004/ws/stream'), 'http://h:8004');
+  assert.equal(discover.httpOf('wss://h:8004/ws/stream'), 'https://h:8004');
 });
 
 /** Conexión con un cliente falso que siempre conecta. */
@@ -120,7 +164,7 @@ function mkLink() {
   const store = createGatewayStore(path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gwpair-')), 'gateway.json'));
   const made = [];
   const makeClient = o => { const c = { o, ensure: async () => true, on: () => () => {}, isReady: () => true, close() {} }; made.push(c); return c; };
-  return { store, made, link: createGatewayLink({ store, agent: 'a', log: nolog, makeClient }) };
+  return { store, made, link: createGatewayLink({ store, agent: 'a', log: nolog, makeClient, makeEvents: () => ({ start() {}, stop() {}, on: () => () => {}, state: () => 'off', lastId: () => '' }) }) };
 }
 
 test('orden pair: comprueba que es un Fogar, canjea, guarda y conecta; la clave no vuelve al mando', async () => {
@@ -133,13 +177,13 @@ test('orden pair: comprueba que es un Fogar, canjea, guarda y conecta; la clave 
     assert.equal((await run({ op: 'status' })).status, 'unpaired');
     assert.deepEqual(await run({ op: 'pair', host: g.host, code: '000000' }), { error: 'Código no válido o caducado' });
     const r = await run({ op: 'pair', host: g.host, code: '123456' });
-    assert.deepEqual(r, { status: 'ok', name: 'green-house', host: '127.0.0.1', manual: false });
+    assert.deepEqual(r, { status: 'ok', name: 'green-house', host: '127.0.0.1', manual: false, events: 'off' });
     assert.ok(!JSON.stringify(r).includes('clave-secreta'));
-    assert.deepEqual(store.load(), { url: `ws://${g.host}/ws/stream`, key: 'clave-secreta', name: 'green-house', manual: false });
+    assert.deepEqual(store.load(), { url: `ws://${g.host}/ws/stream`, key: 'clave-secreta', name: 'green-house', manual: false, hold: false });
     assert.equal(made.at(-1).o.key, 'clave-secreta');
     assert.equal((await run({ op: 'pair', host: g.host, code: '123456', typed: true })).manual, true, 'escrita a mano: manual');
     assert.match((await run({ op: 'pair', host: '127.0.0.1:1', code: '123456' })).error, /No encuentro Fogar/);
-    assert.deepEqual(await run({ op: 'forget' }), { status: 'unpaired', name: '', host: '127.0.0.1', manual: true });
+    assert.deepEqual(await run({ op: 'forget' }), { status: 'unpaired', name: '', host: '127.0.0.1', manual: true, events: 'off' });
   } finally { await g.stop(); }
 });
 
@@ -161,5 +205,20 @@ test('orden local: saca el código con fogar-gw y lo canjea por la misma ruta', 
     assert.equal((await f.commands[0].run({ t: 'gateway', op: 'local' })).status, 'ok');
     assert.equal(store.load().key, 'clave-secreta');
     assert.equal(g.got[0].client_type, 'screen');
+  } finally { await g.stop(); }
+});
+
+test('pairLocal concurrente con la orden local del mando canjea un solo código', async () => {
+  const g = await fakeGw();
+  const { link } = mkLink();
+  let codes = 0;
+  const f = createGatewayFeature({ link, name: 'Salón', agent: 'salon', log: nolog,
+    discover: { ...discover, probe: h => discover.probe(h === '127.0.0.1' ? g.host : h) },
+    pair: { ...pair, localCode: async () => { codes++; await new Promise(r => setTimeout(r, 30)); return { code: '123456' }; } } });
+  try {
+    const [a, b, c] = await Promise.all([f.pairLocal(), f.commands[0].run({ t: 'gateway', op: 'local' }), f.pairLocal()]);
+    assert.equal(codes, 1);
+    assert.equal(g.got.length, 1);
+    assert.equal(a.status, 'ok'); assert.equal(b.status, 'ok'); assert.equal(c.status, 'ok');
   } finally { await g.stop(); }
 });

@@ -199,3 +199,27 @@ test('salto a https: con TV_PUBLIC_URL https el mando la recibe y su CSP le deja
   assert.match(await r.text(), /<meta name="tv-secure" content="">/);
   assert.match(r.headers.get('content-security-policy'), /connect-src 'self' ws: wss:;/);
 });
+
+test('avisos sin ver: el estado público lleva unseen (solo el booleano) y missed:list pide permiso agent', async () => {
+  const v = await start();
+  try {
+    const a = await v.ws(v.token);
+    const st = await a.wait(m => m.t === 'state');
+    assert.equal(st.unseen, false);
+    assert.equal(JSON.stringify(st).includes('"text"'), false);
+    assert.deepEqual((await a.rpc({ t: 'missed', op: 'list' })).items, []);
+    assert.equal((await a.rpc({ t: 'missed', op: 'seen' })).ok, 1);
+    // un invitado sin permiso de agente no recibe nada
+    await a.rpc({ t: 'access', op: 'set', cfg: { guest: { agent: 'off' } } });
+    const p = await (await v.post('/pair/start', { mode: 'ask', name: 'Sin agente' })).json();
+    await a.wait(m => m.t === 'pairreq' && m.pid === p.pid);
+    await a.rpc({ t: 'pairanswer', pid: p.pid, ok: true, role: 'guest' });
+    const tok = (await (await v.post('/pair/poll', { pid: p.pid })).json()).token;
+    const g = await v.ws(tok);
+    await g.wait(m => m.t === 'me');
+    const r = await g.rpc({ t: 'missed', op: 'list' });
+    assert.ok(r.error);
+    assert.equal('items' in r, false);
+    g.close(); a.close();
+  } finally { await v.stop(); }
+});

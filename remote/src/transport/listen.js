@@ -18,13 +18,20 @@ function bindAddrs(ifaces = os.networkInterfaces()) {
   return [...out];
 }
 
-/** @param {{ port: number, handler: any, onUpgrade: any, log: { info: Function, error: Function } }} o */
-function listen({ port, handler, onUpgrade, log }) {
-  return bindAddrs().map(addr => {
+/**
+ * @param {{ port: number, handler: any, onUpgrade: any, log: { info: Function, error: Function }, onListening?: () => void, addrs?: string[] }} o
+ *   onListening: una vez, cuando ya escucha en 127.0.0.1 (si ahí no puede, p. ej. otra instancia en el puerto, nunca)
+ *   addrs: dónde escuchar (por defecto bindAddrs(); las pruebas pasan solo 127.0.0.1)
+ */
+function listen({ port, handler, onUpgrade, log, onListening, addrs = bindAddrs() }) {
+  return addrs.map(addr => {
     const s = http.createServer(handler);
     s.on('upgrade', onUpgrade);
     s.on('error', e => log.error('no se pudo escuchar en', addr, /** @type {any} */ (e).code));
-    s.listen(port, addr, () => log.info(`escuchando en http://${addr}:${port}/ (token maestro en TV_STATE_DIR/token; nunca se escribe en el registro)`));
+    s.listen(port, addr, () => {
+      log.info(`escuchando en http://${addr}:${port}/ (token maestro en TV_STATE_DIR/token; nunca se escribe en el registro)`);
+      if (addr === '127.0.0.1' && onListening) onListening();
+    });
     return s;
   });
 }

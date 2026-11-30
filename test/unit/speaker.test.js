@@ -124,3 +124,16 @@ test('onIdle también si la reproducción no llega a sonar (no arranca, o muere 
   s2.start(); s2.end(); f.procs[1].emit('error', new Error('x'));
   assert.equal(n, 3, 'un fallo mientras vacía también cuenta como fin');
 });
+
+test('onIdle admite varios oyentes (talk y los avisos comparten altavoz) y devuelve con qué quitarse', () => {
+  const f = fake();
+  const s = createSpeaker({ spawnImpl: f.spawnImpl });
+  let a = 0, b = 0;
+  s.onIdle(() => a++);
+  const off = s.onIdle(() => { b++; throw new Error('un oyente con error no corta a los demás'); });
+  s.start(); s.stop();
+  assert.deepEqual([a, b], [1, 1]);
+  off();
+  s.start(); s.stop();
+  assert.deepEqual([a, b], [2, 1]);
+});

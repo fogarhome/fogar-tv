@@ -152,9 +152,33 @@ dueño, solo para las instrucciones del agente, como `cfg.OWNER` (`TV_OWNER`).
 
 1. Leerla solo en `remote/src/core/config.js` (con su valor por defecto) y pasarla a quien la use por sus dependencias.
    Si la usan los scripts de bash, su valor por defecto también en `fogar_tv_load_config` (`scripts/lib.sh`).
-2. Documentarla, comentada y con su valor por defecto, en `config/screen.env.example` y en
-   [arquitectura.md](arquitectura.md#configuración).
+2. Documentarla, comentada y con su valor por defecto, en `config/screen.env.example`, en
+   [arquitectura.md](arquitectura.md#configuración) y, si es de las principales, en la tabla del README.
 3. Prueba en `test/unit/config.test.js` (y en `test/runtime.test.js` si cambia lo que se ve desde fuera).
+
+## Probar los avisos y la conexión con Fogar
+
+La tele habla con Fogar por dos conexiones y una sola credencial (`token`): el WebSocket de voz (`client.js`) y `/events`
+para el texto y los avisos (`events.js`); ambas las posee `link.js`. Para probarlo sin tocar el gateway real, las pruebas
+usan `test/helpers/fake-gateway.js` (protocolo 5, con un `/events` simulado); el emparejado automático
+(`TV_AUTOPAIR`, por defecto activo) se apaga en las pruebas (`test/helpers/server.js` pone `TV_AUTOPAIR=0` salvo que la
+prueba lo encienda, y además da al gateway un puerto propio que mantiene ocupado, nunca el 8004) y en
+`e2e/mando-capturas.js` con `TV_AUTOPAIR=0`.
+
+> **Cuidado:** arrancar `node server.js` a mano en un equipo que tiene un gateway crea un cliente en ese gateway (el
+> emparejado automático lo hace sin preguntar en cuanto el servidor escucha en `127.0.0.1`). Para pruebas o una
+> instancia de desarrollo, usa `TV_AUTOPAIR=0` (y un `TV_STATE_DIR` propio). Antes de emparejar, el registro dice con qué
+> gateway y con qué nombre lo hace (`gateway: sin clave; emparejando con el gateway de este equipo…`).
+
+- **El emparejado automático no se repite**: si olvidas la conexión desde el mando o un admin retira la tele del gateway,
+  no se vuelve a emparejar sola (ni tras reiniciar: `gateway.json` guarda `hold: true`); hazlo desde el mando, que lo quita.
+- **Un aviso nuevo en la política**: la tabla de cuándo habla, se enseña o se pierde vive en
+  `src/features/notice-policy.js`; la noche sale de `TV_NOTICE_NIGHT` (`23-8` por defecto, `off` = sin noche).
+  Cambiar la tabla es cambiar esa función y su prueba; actualizar las tablas de [arquitectura.md](arquitectura.md#dos-conexiones-con-fogar-y-los-avisos) y del README.
+- **«Sin ver»**: `src/features/missed.js` guarda hasta 5 avisos en `missed.json` (24 h); el icono sin palabras está en
+  el reposo de la tele y junto a la cabecera de Fogar en el mando.
+- **Que suene un aviso de verdad**: el dueño debe fijar la tele como **dispositivo de avisos** del hogar desde el panel del
+  gateway (un admin, no la tele). `scripts/doctor.sh` muestra si `/events` está conectado (`reconectando` solo avisa; apagado con la tele conectada es un fallo) y lo recuerda.
 
 ## Control nativo de la tele por ADB
 

@@ -11,7 +11,7 @@ Uso: scripts/doctor.sh [--since MINUTOS]
 Comprueba, sin cambiar nada: la configuración, los servicios (fogar-tv, fogar-tv-mdns si hay alias,
 fogar-tv-spotify si está habilitado, fogar-tv-kiosk), que el servidor haya conectado con Chrome
 («CDP conectado» en el registro), que /api/state responda 200 con cdp:true usando el token de TV_STATE_DIR
-y 401 sin token, que la tele esté conectada con Fogar (el gateway), que el token no aparezca en el registro reciente (por defecto, 15 minutos), los permisos
+y 401 sin token, que la tele esté conectada con Fogar (el gateway) y si sus avisos en directo (events) están abiertos (reconectando solo avisa), que el token no aparezca en el registro reciente (por defecto, 15 minutos), los permisos
 del estado (0700 la carpeta, 0600 los ficheros), que CDP solo escuche en 127.0.0.1, el alias mDNS y, si TV_ADB está puesto, que la tele responda por ADB.
 Nunca enseña el token ni la clave del gateway.
 EOF
@@ -30,6 +30,7 @@ fogar_tv_load_config
 FAIL=0
 ok() { printf '✓ %s\n' "$*"; }
 bad() { printf '✗ %s\n' "$*"; FAIL=$((FAIL + 1)); }
+warn() { printf '! %s\n' "$*"; } # avisa, pero no suma un fallo ni cambia el código de salida
 note() { printf '  %s\n' "$*"; }
 
 # ─── configuración
@@ -85,20 +86,20 @@ const get = h => fetch(url, { headers: h, signal: AbortSignal.timeout(4000) });
     let cdp = '?';
     try { cdp = String((await a.json()).cdp); } catch {}
     const b = await get({});
-    // Fogar (el gateway): lo comprueba ahora; solo el estado y el nombre, nunca la clave
-    let gw = '? ';
+    // Fogar (el gateway): lo comprueba ahora; solo el estado, el de /events y el nombre, nunca la clave
+    let gw = '? ? ';
     try {
       const r = await fetch(`http://127.0.0.1:${port}/api/cmd`, { method: 'POST', signal: AbortSignal.timeout(9000),
         headers: { Authorization: 'Bearer ' + tok, 'Content-Type': 'application/json' }, body: JSON.stringify({ t: 'gateway', op: 'check' }) });
       const j = await r.json();
-      gw = `${j.status || '?'} ${String(j.name || j.host || '').replace(/\s+/g, ' ')}`;
+      gw = `${j.status || '?'} ${j.events || '?'} ${String(j.name || j.host || '').replace(/\s+/g, ' ')}`;
     } catch {}
     console.log(a.status, cdp, b.status, gw);
   } catch (e) { console.log('error', e.cause?.code || e.name); }
 })();
 EOF
 )
-  read -r st cdp st0 gws gwn <<<"$res"
+  read -r st cdp st0 gws gwev gwn <<<"$res"
   if [ "$st" = error ]; then bad "el servidor no responde en 127.0.0.1:$TV_PORT ($cdp)"
   else
     if [ "$st" = 200 ] && [ "$cdp" = true ]; then ok "/api/state con token: 200, cdp:true"
@@ -106,10 +107,20 @@ EOF
     else bad "/api/state con token: $st (esperaba 200; ¿token distinto del que usa el servidor?)"; fi
     if [ "$st0" = 401 ]; then ok "/api/state sin token: 401"; else bad "/api/state sin token: $st0 (esperaba 401)"; fi
     case "$gws" in
-      ok) ok "Fogar: conectada a ${gwn:-el gateway}" ;;
+      ok) ok "Fogar: conectada a ${gwn:-el gateway}"
+        # /events (texto y avisos) es la segunda conexión: un «reconectando» suele ser un corte pasajero (se reintenta solo), así que avisa pero no falla;
+        # apagada con la tele emparejada y conectada es un fallo (sin ella no llegan los avisos)
+        case "$gwev" in
+          ok) ok "Fogar: avisos en directo (events) conectados" ;;
+          reconnecting) warn "Fogar: la conexión de avisos (events) está reconectando; si dura, mira el registro de fogar-tv" ;;
+          off) bad "Fogar: avisos en directo (events) apagados con la tele conectada; mira el registro de fogar-tv (¿falta el permiso en el gateway?)" ;;
+          *) note "Fogar: no sé el estado de los avisos en directo (events)" ;;
+        esac
+        note "Para que los avisos suenen, el dueño debe fijar esta tele como «dispositivo de avisos» del hogar en el gateway (desde su panel); doctor no puede comprobarlo" ;;
       unpaired) bad "Fogar: la tele no está emparejada (en el mando: Ajustes › Fogar en la tele › Conexión)" ;;
       unreachable) bad "Fogar: el gateway${gwn:+ de $gwn} no responde" ;;
       revoked) bad "Fogar: el gateway rechazó la clave; vuelve a emparejar desde el mando" ;;
+      incompatible) bad "Fogar: el gateway habla un protocolo que esta tele no entiende; actualiza fogar-tv" ;;
       refused) bad "Fogar: el gateway no deja usar el agente de la tele (TV_AGENT); revisa los agentes permitidos del cliente" ;;
       *) bad "Fogar: no he podido saber el estado de la conexión ($gws)" ;;
     esac

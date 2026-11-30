@@ -289,3 +289,17 @@ html.rcing #dy{opacity:.06}
 #dy{transition:opacity .2s var(--ease)}
 .calm .rc-row,.calm .rc-c.fx{transform:none;scale:1}
 @media (prefers-reduced-motion:reduce){.rc-row{transform:none}.rc-c.fx{scale:1}}
+
+/* ── mensaje de Fogar sin ver: un icono, sin palabras, en la franja del margen de la esquina de arriba a la derecha (no pisa
+   la rejilla; va dentro de #dy y sigue su deriva anti-quemado). Hueso, trazo fino (la línea viva) y un punto de brasa
+   que respira muy despacio (solo opacidad); con calma o movimiento reducido, quieto. Sin texto: no entra en el mínimo de 30 */
+.unseen{position:absolute;top:calc(var(--my) - 56 * var(--u));right:calc(var(--mx) - 56 * var(--u));width:calc(40 * var(--u));height:calc(40 * var(--u));
+  color:var(--clock);opacity:.55;transition:opacity .6s var(--ease)}
+.unseen[hidden]{display:none}
+.unseen .ub{fill:none;stroke:currentColor;stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round}
+.unseen .ud{fill:currentColor;animation:unseenBreath 5.2s ease-in-out infinite}
+@keyframes unseenBreath{0%,100%{opacity:.35}50%{opacity:1}}
+.night .unseen{opacity:.4}
+.dim .unseen,.cinema .unseen{opacity:.25}
+.calm .unseen .ud{animation:none;opacity:.9}
+@media (prefers-reduced-motion:reduce){.unseen .ud{animation:none;opacity:.9}}
