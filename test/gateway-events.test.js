@@ -1,0 +1,191 @@
+'use strict';
+// Cliente de /events (remote/src/gateway/events.js) contra servidores HTTP locales que escriben los bytes exactos.
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const http = require('node:http');
+const path = require('node:path');
+const { createEventsClient } = require(path.join(__dirname, '..', 'remote', 'src', 'gateway', 'events'));
+
+const KEY = 'sk-clave-secreta-123';
+const sse = (type, o = {}, id) => `${id != null ? `id: ${id}\n` : ''}data: ${JSON.stringify({ type, ...o })}\n\n`;
+
+/** Servidor local; `handler(req, res, n)` decide cada respuesta (n = nº de petición, desde 1). */
+async function server(handler) {
+  const f = { reqs: [], times: [], sockets: new Set() };
+  const srv = http.createServer((req, res) => {
+    f.reqs.push(req); f.times.push(Date.now());
+    handler(req, res, f.reqs.length);
+  });
+  srv.on('connection', s => { f.sockets.add(s); s.on('close', () => f.sockets.delete(s)); });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  f.base = `http://127.0.0.1:${srv.address().port}`;
+  f.stop = () => { for (const s of f.sockets) s.destroy(); return new Promise(r => srv.close(r)); };
+  return f;
+}
+const head = res => res.writeHead(200, { 'content-type': 'text/event-stream' });
+
+function mk(f, o = {}) {
+  const logs = [];
+  const log = { info: (...a) => logs.push(a), warn: (...a) => logs.push(a) };
+  const c = createEventsClient({ base: f.base, key: KEY, log, retryMs: 20, maxBackoffMs: 200, ...o });
+  const got = [];
+  c.on(e => got.push(e));
+  return { c, got, logs };
+}
+/** Espera a que se cumpla una condición (sin dormir a ciegas). */
+async function until(cond, ms = 3000) {
+  const t0 = Date.now();
+  while (!cond()) {
+    if (Date.now() - t0 > ms) throw new Error('timeout esperando la condición');
+    await new Promise(r => setTimeout(r, 5));
+  }
+}
+
+test('abre con Bearer y audio=1', async () => {
+  const f = await server((req, res) => { head(res); res.write(sse('ready', {}, 1)); });
+  const { c, got } = mk(f);
+  c.start();
+  await until(() => got.length >= 1);
+  c.stop(); await f.stop();
+  const r = f.reqs[0];
+  assert.equal(r.url, '/events?audio=1');
+  assert.equal(r.headers.authorization, `Bearer ${KEY}`);
+  assert.equal(r.headers.accept, 'text/event-stream');
+  assert.equal(r.headers['last-event-id'], undefined);
+});
+
+test('emite ready y un push completo (turn_start, token, audio, turn_end) ya normalizado y con pcm Buffer', async () => {
+  const pcm = Buffer.from([1, 0, 2, 0, 255, 127]);
+  const f = await server((req, res) => {
+    head(res);
+    res.write(sse('ready', { conversation: 'c1' }, 1));
+    res.write(sse('turn_start', { turn_id: 't1', conversation: 'c1', origin: 'push', by: null }, 2));
+    res.write(sse('turn_start', { turn_id: 't2', conversation: 'c1', origin: 'user', by: { device_id: 'd9', name: 'Móvil', self: false } }, 3));
+    res.write(sse('token', { turn_id: 't1', conversation: 'c1', text: 'Hola ñ' }, 4));
+    res.write(sse('audio', { turn_id: 't1', conversation: 'c1', data: pcm.toString('base64') }));
+    res.write(sse('turn_end', { turn_id: 't1', conversation: 'c1', reason: 'done' }, 5));
+    res.write(sse('error', { code: 'TURN_ERROR', message: 'fallo', turn_id: 't3' }, 6));
+  });
+  const { c, got } = mk(f);
+  c.start();
+  await until(() => got.length >= 7);
+  c.stop(); await f.stop();
+  assert.deepEqual(got.slice(0, 2), [{ type: 'ready', conversation: 'c1' }, { type: 'turn_start', turnId: 't1', conversation: 'c1', origin: 'push', by: null }]);
+  assert.deepEqual(got[2], { type: 'turn_start', turnId: 't2', conversation: 'c1', origin: 'user', by: { deviceId: 'd9', name: 'Móvil', self: false } });
+  assert.deepEqual(got[3], { type: 'token', turnId: 't1', conversation: 'c1', text: 'Hola ñ' });
+  assert.equal(got[4].type, 'audio');
+  assert.ok(Buffer.isBuffer(got[4].pcm));
+  assert.deepEqual(got[4].pcm, pcm);
+  assert.equal(got[4].turnId, 't1');
+  assert.deepEqual(got[5], { type: 'turn_end', turnId: 't1', conversation: 'c1', reason: 'done' });
+  assert.deepEqual(got[6], { type: 'turn_error', turnId: 't3', message: 'fallo' });
+});
+
+test('al terminar el stream reabre con Last-Event-ID', async () => {
+  const f = await server((req, res, n) => {
+    head(res);
+    if (n === 1) { res.write('retry: 10\n'); res.write(sse('ready', {}, 7)); res.write(sse('token', { turn_id: 't', text: 'x' }, 8)); res.write(sse('audio', { turn_id: 't', data: '' })); res.end(); }
+    else { res.write(sse('ready', {})); }
+  });
+  const { c, got } = mk(f, { retryMs: 5000 });   // el `retry:` del gateway manda sobre retryMs
+  c.start();
+  await until(() => f.reqs.length >= 2 && got.filter(e => e.type === 'ready').length >= 2);
+  assert.equal(c.lastId(), '8');
+  assert.equal(c.state(), 'ok');
+  c.stop(); await f.stop();
+  assert.equal(f.reqs[1].headers['last-event-id'], '8');
+});
+
+test('un 500 pasa a reconnecting con espera creciente y vuelve a ok', async () => {
+  const f = await server((req, res, n) => {
+    if (n <= 3) { res.writeHead(500); return res.end('boom'); }
+    head(res); res.write(sse('ready', {}, 1));
+  });
+  const { c, got } = mk(f, { retryMs: 30, maxBackoffMs: 1000 });
+  c.start();
+  await until(() => f.reqs.length >= 2);
+  assert.equal(c.state(), 'reconnecting');
+  await until(() => got.some(e => e.type === 'ready'));
+  assert.equal(c.state(), 'ok');
+  c.stop(); await f.stop();
+  const gaps = f.times.slice(1).map((t, i) => t - f.times[i]);
+  assert.ok(gaps[2] > gaps[0], `la espera crece: ${gaps}`);
+});
+
+test('el tope maxBackoffMs limita la espera', async () => {
+  const f = await server((req, res) => { res.writeHead(502); res.end(); });
+  const { c } = mk(f, { retryMs: 20, maxBackoffMs: 40 });
+  c.start();
+  await until(() => f.reqs.length >= 6);
+  c.stop(); await f.stop();
+  const gaps = f.times.slice(1).map((t, i) => t - f.times[i]);
+  assert.ok(Math.max(...gaps) < 200, `gaps ${gaps}`);
+});
+
+test('401 emite rejected y no reintenta', async () => {
+  const f = await server((req, res) => { res.writeHead(401, { 'content-type': 'application/json' }); res.end('{"detail":"invalid"}'); });
+  const { c, got } = mk(f);
+  c.start();
+  await until(() => got.length >= 1);
+  await new Promise(r => setTimeout(r, 120));
+  assert.deepEqual(got, [{ type: 'rejected' }]);
+  assert.equal(f.reqs.length, 1);
+  assert.equal(c.state(), 'off');
+  await f.stop();
+});
+
+test('403 emite refused y no reintenta', async () => {
+  const f = await server((req, res) => { res.writeHead(403, { 'content-type': 'application/json' }); res.end('{"detail":"missing_scope"}'); });
+  const { c, got } = mk(f);
+  c.start();
+  await until(() => got.length >= 1);
+  await new Promise(r => setTimeout(r, 120));
+  assert.deepEqual(got, [{ type: 'refused', reason: 'missing_scope' }]);
+  assert.equal(f.reqs.length, 1);
+  assert.equal(c.state(), 'off');
+  await f.stop();
+});
+
+test('stop() corta el stream y no reabre', async () => {
+  let closed = false;
+  const f = await server((req, res) => { head(res); res.write(sse('ready', {}, 1)); req.on('close', () => { closed = true; }); });
+  const { c, got } = mk(f);
+  c.start();
+  await until(() => got.length >= 1);
+  c.stop();
+  assert.equal(c.state(), 'off');
+  await until(() => closed);
+  await new Promise(r => setTimeout(r, 120));
+  assert.equal(f.reqs.length, 1);
+  assert.equal(c.state(), 'off');
+  await f.stop();
+});
+
+test('ignora tipos desconocidos y JSON roto', async () => {
+  const f = await server((req, res) => {
+    head(res);
+    res.write(sse('ready', {}, 1));
+    res.write(sse('tool_call', { phase: 'start' }, 2));
+    res.write(sse('futuro', { x: 1 }, 3));
+    res.write('id: 4\ndata: {no es json\n\n');
+    res.write(sse('token', { turn_id: 't', text: 'a' }, 5));
+  });
+  const { c, got } = mk(f);
+  c.start();
+  await until(() => got.length >= 2);
+  c.stop(); await f.stop();
+  assert.deepEqual(got.map(e => e.type), ['ready', 'token']);
+});
+
+test('ningún log contiene la clave', async () => {
+  const f = await server((req, res, n) => {
+    if (n === 1) { res.writeHead(500); return res.end(KEY); }
+    head(res); res.write(sse('ready', {}, 1)); res.end();
+  });
+  const { c, got, logs } = mk(f);
+  c.start();
+  await until(() => f.reqs.length >= 3 && got.length >= 1);
+  c.stop(); await f.stop();
+  assert.ok(logs.length > 0);
+  assert.ok(!JSON.stringify(logs.map(a => a.map(x => x instanceof Error ? x.message + x.stack : x))).includes(KEY));
+});
