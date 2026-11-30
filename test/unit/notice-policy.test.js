@@ -37,6 +37,14 @@ const rows = [
   ['ventana sin cruzar: from incluido', { night: { from: 1, to: 5 }, hour: 1 }, 'card'],
   ['ventana sin cruzar: to excluido', { night: { from: 1, to: 5 }, hour: 5 }, 'speak'],
   ['ventana sin cruzar: fuera', { night: { from: 1, to: 5 }, hour: 23 }, 'speak'],
+  ['Chrome caído (screen false) → se pierde', { screen: false }, 'miss'],
+  ['Chrome caído gana a la noche', { screen: false, hour: 2 }, 'miss'],
+  ['Chrome caído gana al vídeo', { screen: false, media: 1 }, 'miss'],
+  ['Chrome caído gana a la música', { screen: false, music: true }, 'miss'],
+  ['Chrome caído también sin ADB', { screen: false, known: false, power: null, src: null }, 'miss'],
+  ['screen true → como siempre', { screen: true }, 'speak'],
+  ['screen sin dar (undefined) → como siempre', { screen: undefined }, 'speak'],
+  ['screen sin dar y de noche → tarjeta', { screen: undefined, hour: 2 }, 'card'],
 ];
 
 for (const [name, over, want] of rows) {

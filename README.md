@@ -102,15 +102,17 @@ llega, pero su voz no suena en ningún sitio. `scripts/doctor.sh` lo recuerda cu
 
 | Situación | Qué hace el aviso |
 |---|---|
+| Con Chrome (la pantalla) caído | No se puede pintar: el aviso va a «sin ver» |
 | Con `TV_ADB`: tele apagada, lectura de la tele ilegible, en TDT o en modo Tele (HDMI) | Fogar TV no está delante: no se pinta nada y el aviso va a «sin ver» |
 | De 23:00 a 8:00 (`TV_NOTICE_NIGHT`), con Fogar TV delante | Nunca habla, solo tarjeta |
 | Netflix o vídeo en marcha, con Fogar TV delante | Solo tarjeta, sin voz |
 | Spotify sonando | Baja la música y habla |
 | En reposo | Habla |
 
-La regla de «sin ver» se aplica **la primera** y gana a la de la noche: un aviso a las 3 de la madrugada con la tele en TDT
-va a «sin ver», no a «solo tarjeta». Sin `TV_ADB` se da por hecho que Fogar TV está delante, así que un aviso nunca va a
-«sin ver» (no se pueden detectar ni el TDT ni el modo Tele).
+Las reglas de «sin ver» se aplican **las primeras** (Chrome caído antes que todo, también sin `TV_ADB`) y ganan a la de
+la noche: un aviso a las 3 de la madrugada con la tele en TDT va a «sin ver», no a «solo tarjeta». Sin `TV_ADB` se da por
+hecho que Fogar TV está delante, así que, con Chrome en marcha, un aviso nunca va a «sin ver» (no se pueden detectar ni
+el TDT ni el modo Tele).
 
 **Avisos sin ver.** Los últimos 5 avisos perdidos (24 h como máximo; se guardan en `missed.json` del estado) se anuncian
 con un icono discreto, sin texto ni números, en una esquina del reposo de la tele al volver a Fogar TV, y en el mando,

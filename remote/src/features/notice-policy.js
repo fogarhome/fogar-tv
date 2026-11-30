@@ -15,18 +15,20 @@ function isNight(hour, night) {
 
 /**
  * Qué hacer con un aviso. Orden de reglas (parte del contrato):
+ *   0. con Chrome (la pantalla) caído (screen: false) → 'miss' (no se puede pintar; también sin ADB);
  *   1. con la tele controlada por ADB (known) y apagada, o con otra cosa delante (TDT, HDMI, launcher),
  *      o con la lectura fallida (null) → 'miss' (se anota como perdido; no se pinta ni se habla a ciegas);
  *   2. de noche → 'card' (solo tarjeta, sin voz);
  *   3. vídeo sonando en Fogar TV → 'card';
  *   4. Spotify sonando → 'speak-duck' (habla bajando la música);
  *   5. si no → 'speak'.
- * Sin ADB (known: false) se da por hecho que Fogar TV está delante.
+ * Sin ADB (known: false) se da por hecho que Fogar TV está delante. Sin `screen` (undefined) se da por hecho que Chrome está.
  * @param {{ known: boolean, power: 'on'|'off'|null, src: 'fogar'|'tv'|null, media: number, music: boolean,
- *   hour: number, night: { from: number, to: number } | null }} s
+ *   hour: number, night: { from: number, to: number } | null, screen?: boolean }} s
  * @returns {'miss'|'card'|'speak'|'speak-duck'}
  */
-function noticePolicy({ known, power, src, media, music, hour, night }) {
+function noticePolicy({ known, power, src, media, music, hour, night, screen }) {
+  if (screen === false) return 'miss';
   if (known && (power !== 'on' || src !== 'fogar')) return 'miss';
   if (isNight(hour, night)) return 'card';
   if (media === 1) return 'card';

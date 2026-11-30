@@ -69,7 +69,8 @@ const sessions = createSessions({ clients: ws.clients, acc: () => acc });
 const { devOf, meOf } = sessions;
 let cdp = null;
 // el ambiente lo pone el reposo, que se crea más abajo (solo se pide al difundir, cuando ya existe)
-const tv = createTvState({ cdpUp: () => !!(cdp && cdp.ready && cdp.session), clients: ws.clients, ambient: () => idle.ambient(),
+const cdpUp = () => !!(cdp && cdp.ready && cdp.session);   // Chrome (la pantalla) conectado: el estado y los avisos
+const tv = createTvState({ cdpUp, clients: ws.clients, ambient: () => idle.ambient(),
   gateway: () => gw.status(), unseen: () => missed.count() > 0 });
 const { state, publicState, broadcast } = tv;
 
@@ -251,7 +252,7 @@ async function pauseMedia() {
 const tele = androidTv ? createTele({ tv: androidTv, state, broadcast, watched: () => ws.clients().size > 0, pause: pauseMedia, onOff: () => idle.fresh(), log }) : null;
 const talk = createTalk({ gw, cfg: CFG, media: () => state.media, view: talkView, speaker, log });
 // avisos del agente (y turnos de otros aparatos) que llegan por /events: tarjeta, voz o «sin ver», según cómo esté la tele
-// al llegar (src/features/notice-policy.js). Spotify «suena» si el último «ahora suena» (el de nowplaying.js, el que usa el
+// al llegar (src/features/notice-policy.js); con Chrome caído (screen) no se puede pintar y va a «sin ver». Spotify «suena» si el último «ahora suena» (el de nowplaying.js, el que usa el
 // reposo) dice que suena en este altavoz (spotifyd); la hora es la local de TV_TZ. Esperan mientras haya un turno propio
 // o su voz siga sonando.
 const noticeHour = () => {
@@ -262,7 +263,7 @@ const notices = createNotices({ link: gw, night: CFG.NOTICE_NIGHT, view: talkVie
   policyCtx: () => {
     const n = spotify.now.get();
     return { known: !!CFG.ADB, power: state.tv ? state.tv.power : null, src: state.tv ? state.tv.src : null, media: state.media,
-      music: !!(n && n.playing && n.device && n.device.name === CFG.SP_DEVICE), hour: noticeHour() };
+      music: !!(n && n.playing && n.device && n.device.name === CFG.SP_DEVICE), hour: noticeHour(), screen: cdpUp() };
   } });
 
 // ───────────────────────── órdenes: cada una con su permiso al lado, en su capacidad

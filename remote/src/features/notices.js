@@ -34,7 +34,7 @@ const MAX_BUFFER = 24_000 * 2 * 120;    // bytes de audio guardados como mucho m
 /**
  * @param {{
  *   link: { onEvents: (fn: (ev: any) => void) => () => void, conversation: () => string | null },
- *   policyCtx: () => { known: boolean, power: 'on'|'off'|null, src: 'fogar'|'tv'|null, media: number, music: boolean, hour: number },
+ *   policyCtx: () => { known: boolean, power: 'on'|'off'|null, src: 'fogar'|'tv'|null, media: number, music: boolean, hour: number, screen?: boolean },
  *   night: { from: number, to: number } | null,
  *   view: { turn: (mode: 'island' | 'panel', o?: { voice: boolean }) => void, fogar: (t: string) => void, done: () => void },
  *   speaker: { start: () => void, write: (pcm: Buffer) => void, end: () => void, stop: () => void, onIdle?: (fn: () => void) => any },

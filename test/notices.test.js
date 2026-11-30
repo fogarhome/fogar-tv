@@ -354,3 +354,11 @@ test('voz cortada por un turno propio: el aviso cede la vista', async () => {
   t.state.busy = false;
   await until(() => t.calls.some(c => c[0] === 'fogar' && c[1] === 'Otro.'), 'el hueco quedó libre');
 });
+
+test('con Chrome caído (screen false) el aviso va a «sin ver» y no pinta ni suena (I5)', async () => {
+  const t = make({ ctx: { screen: false, music: true } });
+  t.ev.start('a'); t.ev.token('a', 'Aviso.'); t.ev.audio('a'); t.ev.end('a');
+  await tick();
+  assert.deepEqual(t.missed.items, [{ text: 'Aviso.', conversation: 'c1' }]);
+  assert.deepEqual(t.calls, [], 'nada en la tele: ni tarjeta ni voz ni música');
+});

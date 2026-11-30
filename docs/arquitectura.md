@@ -209,20 +209,22 @@ guarda `hold: true` y no se vuelve a emparejar sola, tampoco tras reiniciar: haz
 
 | Situación | Qué hace el aviso |
 |---|---|
+| Con Chrome (la pantalla) caído | No se puede pintar: el aviso va a «sin ver» |
 | Con `TV_ADB`: tele apagada, lectura de la tele ilegible, en TDT o en modo Tele (HDMI) | Fogar TV no está delante: no se pinta nada y el aviso va a «sin ver» |
 | De 23:00 a 8:00 (`TV_NOTICE_NIGHT`), con Fogar TV delante | Nunca habla, solo tarjeta |
 | Netflix o vídeo en marcha, con Fogar TV delante | Solo tarjeta, sin voz |
 | Spotify sonando | Baja la música (`duck.js`) y habla |
 | En reposo | Habla |
 
-La regla de «sin ver» se aplica **la primera** y gana a la de la noche: un aviso a las 3 de la madrugada con la tele en TDT
-va a «sin ver», no a «solo tarjeta». Sin `TV_ADB` se da por hecho que Fogar TV está delante, así que un aviso nunca va a
-«sin ver» (no se pueden detectar ni el TDT ni el modo Tele).
+Las reglas de «sin ver» se aplican **las primeras** (Chrome caído antes que todo, también sin `TV_ADB`) y ganan a la de
+la noche: un aviso a las 3 de la madrugada con la tele en TDT va a «sin ver», no a «solo tarjeta». Sin `TV_ADB` se da por
+hecho que Fogar TV está delante, así que, con Chrome en marcha, un aviso nunca va a «sin ver» (no se pueden detectar ni
+el TDT ni el modo Tele).
 
 La voz de un aviso suena solo en el **dispositivo de avisos** de la conversación, y lo fija un administrador del hogar
 en el gateway (paso fuera de este código: la tele no puede designarse sola). Un aviso con un turno propio abierto espera detrás.
 
-**Sin ver.** Un aviso (`origin: "push"`) que llega sin que Fogar TV esté delante, o sin poder pintarse, se guarda en
+**Sin ver.** Un aviso (`origin: "push"`) que llega sin que Fogar TV esté delante, o con Chrome caído, se guarda en
 `missed.json` (5 como máximo, 24 h). Se enseña como un icono sin palabras: en el reposo de la tele (esquina, al volver a
 Fogar TV) y en el mando (junto a la cabecera de Fogar, con la lista y «Descartar»). No se reproduce la voz de un aviso viejo.
 
