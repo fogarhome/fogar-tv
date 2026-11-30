@@ -92,11 +92,18 @@ remote/
     agent-ui.js           fichas de herramientas del agente: lista cerrada (`CARD_TOOLS`, por sufijo), `toolCard`, tipos e iconos
                           (`KINDS`); `layoutOf` (el `layout` de tv_open / tv_open_app) y `opensPage` (la herramienta pone otra página)
   src/gateway/
-    client.js             cliente WS del Fogar Gateway: ensure, send, audio, end, cancel y eventos (partial, final, token, tool, audio, turn_end, down)
-                          protocolo 4.0: handshake con `capabilities: ['screen','speaker']`; cierres por código, nunca por el texto:
-                          4010 (handshake) o 4200 (sesión abierta) → `rejected` (link: `revoked` y borra la clave guardada);
-                          otro 4000–4899 en el handshake o 4020 con la sesión abierta → `refused`; 1000, 1011, 49xx… → `down`
+    client.js             cliente WS del Fogar Gateway (`/ws/stream`, la voz): ensure, send, audio, end, cancel y eventos (partial, final, token, tool, audio, turn_end, down)
+                          protocolo 5: handshake con `protocol: 5`, `token` y `capabilities: ['screen','speaker']`; cierres por código, nunca por el texto:
+                          4003 → `incompatible` (no se reintenta); 4010 (handshake) o 4200 (sesión abierta) → `rejected` (link: `revoked` y borra la clave guardada);
+                          4011 o cualquier otro 4000–4899 en el handshake, o 4020 con la sesión abierta → `refused`; 1000, 1011, 1012, 49xx… → `down`
+    events.js, sse.js     cliente de `/events` (SSE por `fetch` con `Authorization: Bearer <token>`, `?audio=1`): reanuda con `Last-Event-ID`, `resync`, espera creciente
+    link.js               dueño de las dos conexiones y de la clave; un solo estado; `info().events` = `off` | `ok` | `reconnecting`
+    pair.js, autopair.js  canje del código (`token`, `scopes`) y emparejado automático con el gateway de este equipo (`TV_AUTOPAIR`)
+  src/features/ (avisos)
+    notice-policy.js      la tabla de cuándo un aviso habla, se enseña o se pierde (Netflix/vídeo, modo Tele o TDT, Spotify, reposo, noche `TV_NOTICE_NIGHT`)
+    notices.js            procesa los avisos de `/events` según esa política; missed.js guarda los «sin ver» (`missed.json`: 5 como máximo, 24 h)
   src/tv/ (voz)
+    duck.js               baja y sube el volumen de Spotify mientras habla un aviso
     speaker.js            altavoz de la tele: PCM sin cabecera a `TV_SPEAKER_CMD`; onIdle cuando acaba de sonar
     talk-view.js          lo que se dice y la respuesta, pintado en la tele (píldora o panel); hide() y onHide;
                           formato (userForm, agentLayout, onForm), scripts de documento nuevo y binding del arrastre
@@ -178,6 +185,41 @@ orden directa `data-a`) se registran en `app.js` con `register([...])`; un nombr
 sentido y sin ciclos: `core ← ui ← features ← app` (y entre features: settings → admin → pair, settings → idle,
 settings, controls y spotify → ambient, spotify → spotify-lists → spotify-state). Ningún módulo hace nada al cargarse salvo `app.js`. Lo comprueba
 `test/unit/mando.test.js`.
+
+## Dos conexiones con Fogar y los avisos
+
+Un solo `token` (el del cliente emparejado, en `gateway.json` o `TV_GATEWAY_KEY`) sirve a las dos conexiones, que
+`src/gateway/link.js` posee y cierra juntas al olvidar la clave:
+
+| Conexión | Para qué | Quién manda en el estado |
+|---|---|---|
+| WebSocket `/ws/stream` | la voz del mando: dictado, respuesta, audio de los turnos propios | Sí: `ok`, `unreachable`, `refused`, `incompatible`, `revoked` |
+| `/events` (SSE, `?audio=1`) | el texto de los avisos y de otros aparatos; el audio de los avisos | No: sus cortes solo se reintentan y se anotan en `events: 'reconnecting'`. Un 401 pasa a `revoked` y un 403 a `refused` |
+
+`/events` se abre mientras haya clave y el estado no sea `unpaired`, `revoked` ni `incompatible`. Los turnos propios llegan
+por el WebSocket; los de `/events` con `self: true` se descartan para no duplicar. `{t:'gateway', op:'check'}` (admin)
+devuelve `link.info()`: estado, nombre, servidor y `events`; nunca la clave. `scripts/doctor.sh` lo enseña.
+
+**Emparejado automático.** `autopair.js` pide, al arrancar y sin clave, un código con `fogar-gw pair --scope
+conversations:write --no-wait` al gateway de este equipo, lo canjea y guarda la clave. Solo con `127.0.0.1`; `TV_AUTOPAIR=0`
+lo apaga.
+
+**Qué hace la tele con un aviso** (`notice-policy.js` y `notices.js`; aprobado por Sito):
+
+| Situación | Qué hace el aviso |
+|---|---|
+| Netflix o vídeo en marcha | Solo tarjeta, sin voz |
+| Tele en modo Tele (HDMI) o en TDT | Fogar TV no está delante: no se pinta nada, el aviso va a «sin ver» |
+| Spotify sonando | Baja la música (`duck.js`) y habla |
+| En reposo | Habla |
+| De 23:00 a 8:00 (`TV_NOTICE_NIGHT`) | Nunca habla, solo tarjeta |
+
+La voz de un aviso suena solo en el **dispositivo de avisos** de la conversación, y lo fija un administrador del hogar
+en el gateway (paso fuera de este código: la tele no puede designarse sola). Un aviso con un turno propio abierto espera detrás.
+
+**Sin ver.** Un aviso (`origin: "push"`) que llega sin que Fogar TV esté delante, o sin poder pintarse, se guarda en
+`missed.json` (5 como máximo, 24 h). Se enseña como un icono sin palabras: en el reposo de la tele (esquina, al volver a
+Fogar TV) y en el mando (junto a la cabecera de Fogar, con la lista y «Descartar»). No se reproduce la voz de un aviso viejo.
 
 ## Conversación en la tele: paneles vivos
 
@@ -373,6 +415,7 @@ ficheros con 0600. Los JSON se escriben con `writeJson`: atómico (temporal + `r
 | `access.json` | `guestHours` y permisos de `guest` y `member` | `src/auth/access.js` (`setAccess`) |
 | `spotify.json` | `clientId` (a mano), tokens de la cuenta, espera por 429 (`waitUntil`) | `src/features/spotify.js` |
 | `idle.json` | ajustes del reposo (ciudad y coordenadas, modo, horario, minutos, `layout`…) | `remote/idle.js` |
+| `missed.json` | avisos del agente sin ver (5 como máximo, 24 h) | `src/features/missed.js` |
 | `stage/p*.html` | páginas del escenario (`show`), las 30 últimas | `src/features/stage.js` |
 | `chrome-profile/` | perfil de Chrome del kiosco (sesiones de Netflix, YouTube…) | Chrome (`kiosk-session.sh`) |
 
@@ -402,6 +445,8 @@ valores por defecto, está en [config/screen.env.example](../config/screen.env.e
 - **Kiosco**: `TV_CHROME`, `TV_CDP_PORT` (9222), `TV_HOME_URL` (el reposo).
 - **Agente**: `TV_GATEWAY_URL` y `TV_GATEWAY_KEY` (Fogar Gateway; sin URL = «Fogar no está disponible.»), `TV_AGENT` (vacío: lo decide el Gateway), `TV_SPEAKER_CMD` (altavoz de la tele), `TV_OWNER`
   (nombre del dueño en las instrucciones al agente; vacío = «el dueño»).
+- **Avisos**: `TV_AUTOPAIR` (`1`; emparejado automático con el gateway de este equipo; `0`/`off`/`false` lo apaga) y `TV_NOTICE_NIGHT`
+  (`23-8`; horas locales «desde-hasta», cruza la medianoche; en la noche un aviso nunca habla; `off` = sin noche).
 - **Tele**: `TV_ADB` (`ip:5555` de la tele; vacío = sin control nativo, el volumen vuelve a ser el de PipeWire) y `TV_INPUT`
   (id de la entrada HDMI de Fogar TV); `TV_TDT` (id de la entrada de antena: canales por número; vacío = sin canales). Necesita `adb` en el equipo y la depuración USB de la tele; ver
   [cómo se hace](como-se-hace.md#control-nativo-de-la-tele-por-adb).

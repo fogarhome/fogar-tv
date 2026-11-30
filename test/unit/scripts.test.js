@@ -339,6 +339,64 @@ test('doctor.sh: ADB de la tele solo con TV_ADB (✓ con device, ✗ si no)', ()
   assert.doesNotMatch(none, /TV_INPUT/);
 });
 
+/** doctor.sh contra un servidor falso: /api/state (200 con token, 401 sin él) y /api/cmd (gateway check) con lo que diga `check`. */
+async function doctorWithTv(check) {
+  const state = tmp();
+  fs.chmodSync(state, 0o700);
+  fs.writeFileSync(path.join(state, 'token'), 'tok-secreto-de-prueba\n', { mode: 0o600 });
+  const srv = http.createServer((req, res) => {
+    const authed = req.headers.authorization === 'Bearer tok-secreto-de-prueba';
+    req.resume();
+    req.on('end', () => {
+      if (!authed) { res.statusCode = 401; return res.end('{}'); }
+      res.setHeader('Content-Type', 'application/json');
+      res.end(JSON.stringify(req.url === '/api/state' ? { cdp: true } : check));
+    });
+  });
+  await new Promise(r => srv.listen(0, '127.0.0.1', r));
+  const st = stubs({ ss: 'exit 0', timeout: 'shift; exec "$@"' });
+  try {
+    return await new Promise(res => {
+      const { execFile } = require('node:child_process');
+      execFile('bash', [path.join(REPO, 'scripts/doctor.sh')], {
+        env: cleanEnv(tmp(), { PATH: `${st.dir}:${process.env.PATH}`, TV_PORT: String(srv.address().port), TV_MDNS_NAME: '', TV_STATE_DIR: state }),
+        encoding: 'utf8',
+      }, (e, stdout, stderr) => res({ code: e ? e.code : 0, stdout, stderr }));
+    });
+  } finally { await new Promise(r => srv.close(r)); }
+}
+
+test('doctor.sh enseña events cuando va bien y avisa (sin fallar por ello) de events reconectando', async () => {
+  const good = await doctorWithTv({ status: 'ok', name: 'Casa', events: 'ok' });
+  assert.match(good.stdout, /✓ Fogar: conectada a Casa/);
+  assert.match(good.stdout, /✓ Fogar: avisos en directo \(events\) conectados/);
+  assert.doesNotMatch(good.stdout, /reconectando/);
+
+  const rec = await doctorWithTv({ status: 'ok', name: 'Casa', events: 'reconnecting' });
+  assert.match(rec.stdout, /! Fogar: .*events.* reconectando/);
+  assert.doesNotMatch(rec.stdout, /✗ Fogar/);
+  assert.doesNotMatch(rec.stdout, /tok-secreto-de-prueba/);
+  const fails = n => Number((n.match(/(\d+) comprobaciones fallidas/) || [0, 0])[1]);
+  // el aviso no suma un fallo: con events ok y con events reconectando el recuento de ✗ es el mismo
+  assert.equal(fails(rec.stdout), fails(good.stdout));
+
+  const off = await doctorWithTv({ status: 'ok', name: 'Casa', events: 'off' });
+  assert.match(off.stdout, /Fogar: .*events.* apagados/);
+  assert.doesNotMatch(off.stdout, /✗ Fogar/);
+});
+
+test('doctor.sh recuerda fijar la tele como dispositivo de avisos cuando está emparejada (informa, no falla)', async () => {
+  const paired = await doctorWithTv({ status: 'ok', name: 'Casa', events: 'ok' });
+  assert.match(paired.stdout, /dispositivo de avisos/);
+  assert.doesNotMatch(paired.stdout, /✗ .*dispositivo de avisos/);
+  assert.match(paired.stdout, /^  .*dispositivo de avisos/m); // va como nota, no como ✓ ni ✗
+
+  const unpaired = await doctorWithTv({ status: 'unpaired', events: 'off' });
+  assert.match(unpaired.stdout, /✗ Fogar: la tele no está emparejada/);
+  assert.doesNotMatch(unpaired.stdout, /dispositivo de avisos/);
+  assert.doesNotMatch(unpaired.stdout, /tok-secreto-de-prueba/);
+});
+
 // ───────────────────────────────────────────────────────────────── cdp.js
 test('cdp.js: puerto de la config, ayuda y órdenes contra un Chrome falso', async () => {
   const { cdpPort, parseArgs } = require(path.join(REPO, 'scripts', 'cdp.js'));
