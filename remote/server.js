@@ -53,6 +53,7 @@ const { createHttp } = require('./src/transport/http');
 const { createStatic, manifestRoute } = require('./src/transport/static');
 const createApiRoutes = require('./src/transport/api');
 const { listen } = require('./src/transport/listen');
+const { shutdown } = require('./src/core/shutdown');
 
 const CFG = loadConfig();
 const { ROOT, PUB, PORT, CDP_PORT, DEBUG, NO_POINTER, SELF } = CFG;
@@ -334,4 +335,5 @@ if (tele) {
     .then(v => { if (!v) log.info('tele: PipeWire no responde (¿sin salida de audio?): no se ha dejado al 100 % sin silencio'); });
   tele.start();
 }
-process.on('SIGTERM', () => { autoPair.stop(); notices.stop(); androidTv?.close(); process.exit(0); });
+// al apagar, la música vuelve antes de salir (con tope de 1,5 s): un reinicio durante un aviso no la deja baja
+process.on('SIGTERM', () => { shutdown({ autoPair, notices, duck, androidTv, log, exit: code => process.exit(code) }); });

@@ -56,6 +56,7 @@ remote/
     log.js                registro con redacción (token maestro, ?t=, ?token=, Bearer)
     json-store.js         readJson / writeJson (atómico, 0600) / createJsonStore
     tv-state.js           estado público de la tele (con `amb`, el ambiente del reposo), broadcast agrupado (30 ms) y la orden `state`
+    shutdown.js           apagado (SIGTERM): para autopair y avisos y espera a que la música vuelva (duck.up, tope 1,5 s)
   src/auth/
     permissions.js        roles, permisos por defecto, políticas con nombre y check()
     access.js             token maestro, dispositivos (solo hash), ajustes de acceso, emparejar, enlaces de admin
