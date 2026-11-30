@@ -29,6 +29,7 @@ const { createGatewayFeature } = require('./src/features/gateway');
 const { createAutoPair } = require('./src/gateway/autopair');
 const createTalk = require('./src/features/talk');
 const { createSpeaker } = require('./src/tv/speaker');
+const { createDuck } = require('./src/tv/duck');
 const { createTalkView } = require('./src/tv/talk-view');
 const { FORM_BINDING } = require('./src/tv/agent-contract');
 const { stageOf } = require('./src/tv/agent-form');
@@ -210,6 +211,9 @@ gw.check();
 const autoPair = createAutoPair({ link: gw, pairLocal: gateway.pairLocal, log });
 if (CFG.AUTOPAIR) autoPair.start();
 const speaker = createSpeaker({ runtimeDir: CFG.XDG_RUNTIME_DIR, cmd: CFG.SPEAKER_CMD, log });
+// baja solo el stream de Spotify mientras habla un aviso (lo usará el aviso: duck.down() antes de la voz, duck.up() al acabar)
+const duck = createDuck({ runtimeDir: CFG.XDG_RUNTIME_DIR, log });
+void duck;                              // aún sin usar: el aviso lo recibe en la siguiente tarea
 // la conversación en la tele (public/tv-agent.js, se inyecta una vez por página). `context` se lee en cada pintada:
 // `page` (URL, escenario, reposo) decide el formato (src/tv/agent-form.js: app de contenido → píldora) y `playback`
 // (vídeo grande que avanza, de page-poll; no `media`, que salta con un tráiler) es la reserva y el tinte. El escenario
