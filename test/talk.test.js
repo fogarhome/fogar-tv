@@ -1107,3 +1107,21 @@ test('sin final: el log dice cuántos trozos llegaron y su pico en dBFS (sin con
   await u.vcmd({ t: 'vend' }); await sleep(60);
   assert.deepEqual(lines, ['talk: sin final (2 trozos, pico -6.0 dBFS)']);
 });
+
+test('engaged(): ocupada con turno propio, con su voz sonando y con la cola de audio; libre al acabar de sonar (los avisos esperan a esto)', async () => {
+  const t = make({ audioTailMs: 20 });
+  assert.equal(t.talk.engaged(), false);
+  const p = t.ask('hola', undefined, 'tv'); await t.tick();
+  assert.equal(t.talk.engaged(), true, 'turno abierto');
+  t.gw.emit({ type: 'turn_start', turnId: 'a', seq: 5 });
+  t.gw.emit({ type: 'token', turnId: 'a', text: 'ok' }); t.gw.emit({ type: 'turn_end', turnId: 'a' });
+  await p;
+  assert.equal(t.talk.busy(), false);
+  assert.equal(t.talk.engaged(), true, 'cola de audio: el TTS aún puede llegar');
+  t.gw.emit(aud(5, 1, 2));
+  assert.equal(t.talk.engaged(), true, 'suena');
+  await wait(40);
+  assert.equal(t.talk.engaged(), true, 'tras end, hasta que el altavoz vacía');
+  t.idle();
+  assert.equal(t.talk.engaged(), false);
+});

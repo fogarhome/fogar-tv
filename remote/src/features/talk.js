@@ -538,6 +538,8 @@ module.exports = function createTalk({ gw, cfg, media, view = NO_VIEW, speaker =
       return f && f.canSwitch ? [{ t: 'talk', ev: 'form', form: f.form, canSwitch: true }] : [];
     },
     busy: () => !!turn,
+    /** Ocupada para un aviso: turno propio abierto, su voz sonando o la cola de su audio (el TTS aún puede llegar). */
+    engaged: () => !!turn || !!play || !!tail,
     /** Fogar sigue hablando la respuesta (en la tele o en el móvil). */
     speaking: () => !!play,
     /** Audio del mando: solo el del socket que hizo vstart y mientras graba; lo demás se descarta. */

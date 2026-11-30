@@ -4,7 +4,7 @@
 // arranca el suyo (`start` mata el anterior); `end` cierra stdin y lo deja vaciar; `stop` lo corta. Un fallo al lanzarlo
 // o al escribir se avisa una sola vez y nunca llega a quien llama. `onIdle(fn)`: una vez por reproducción, cuando acaba
 // tras `end` (el proceso sale; o ya no estaba: no arrancó o murió antes) o se corta con `stop`; nunca por un `start` que
-// la sustituye (la nueva manda).
+// la sustituye (la nueva manda). Admite varios oyentes (talk.js y los avisos comparten el altavoz); devuelve con qué quitarse.
 const { spawn } = require('node:child_process');
 
 const CMD = ['pw-cat', '--playback', '--raw', '--format', 's16', '--rate', '24000', '--channels', '1', '-'];
@@ -20,12 +20,16 @@ function createSpeaker({ runtimeDir, cmd, spawnImpl = spawn, log = { warn() {} }
    *  @typedef {{ ended: boolean, gone: boolean, told: boolean }} Gen */
   /** @type {Gen | null} */
   let cur = null;
-  /** @type {() => void} */ let idle = () => {};
+  /** @type {Set<() => void>} */ const idles = new Set();
   let warned = false;
   const warn = (/** @type {any} */ e) => { if (!warned) { warned = true; log.warn('speaker: no suena', e && e.message || e); } };
 
   /** @param {Gen} g */
-  function tell(g) { if (g.told) return; g.told = true; try { idle(); } catch (e) { log.warn('speaker: onIdle con error', e); } }
+  function tell(g) {
+    if (g.told) return;
+    g.told = true;
+    for (const f of [...idles]) { try { f(); } catch (e) { log.warn('speaker: onIdle con error', e); } }
+  }
   /** El proceso de la reproducción `g` ya no está. @param {Gen} g */
   function gone(g) { g.gone = true; if (g.ended) tell(g); }
 
@@ -61,8 +65,8 @@ function createSpeaker({ runtimeDir, cmd, spawnImpl = spawn, log = { warn() {} }
       proc = null; draining = p; try { p.stdin.end(); } catch (e) { warn(e); }
     },
     stop() { kill(); if (cur) tell(cur); },
-    /** @param {() => void} fn */
-    onIdle(fn) { idle = fn; },
+    /** @param {() => void} fn @returns {() => void} */
+    onIdle(fn) { idles.add(fn); return () => { idles.delete(fn); }; },
   };
 }
 
