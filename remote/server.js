@@ -254,9 +254,9 @@ async function pauseMedia() {
 const tele = androidTv ? createTele({ tv: androidTv, state, broadcast, watched: () => ws.clients().size > 0, pause: pauseMedia, onOff: () => idle.fresh(), log }) : null;
 const talk = createTalk({ gw, cfg: CFG, media: () => state.media, view: talkView, speaker, log });
 // avisos del agente (y turnos de otros aparatos) que llegan por /events: tarjeta, voz o «sin ver», según cómo esté la tele
-// al llegar (src/features/notice-policy.js); con Chrome caído (screen) no se puede pintar y va a «sin ver». Spotify «suena» si el último «ahora suena» (el de nowplaying.js, el que usa el
-// reposo) dice que suena en este altavoz (spotifyd); la hora es la local de TV_TZ. Esperan mientras haya un turno propio
-// o su voz siga sonando.
+// al llegar (src/features/notice-policy.js); con Chrome caído (screen) no se puede pintar y va a «sin ver». Spotify
+// «suena» si el último «ahora suena» (el de nowplaying.js, el que usa el reposo) dice que suena en este altavoz
+// (spotifyd); la hora es la local de TV_TZ. Esperan mientras haya un turno propio o su voz siga sonando.
 const noticeHour = () => {
   try { return Number(new Intl.DateTimeFormat('en-GB', { timeZone: CFG.PLACE.tz, hour: 'numeric', hourCycle: 'h23' }).format(new Date())) % 24; }
   catch { return new Date().getHours(); }

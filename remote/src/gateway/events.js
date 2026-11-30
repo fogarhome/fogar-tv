@@ -3,8 +3,8 @@
 // Cliente de `GET /events?audio=1` del Fogar Gateway (Server-Sent Events, protocolo 5): avisos y turnos de otros aparatos.
 // Se lee con `fetch` (EventSource no puede mandar `Authorization`) y el cuerpo se pasa al analizador SSE. Cada stream dura
 // ~25 s y se cierra: se reabre con `Last-Event-ID` en el acto (o, si duró menos de LONG_STREAM_MS, tras `retryMs` o el
-// `retry:` del gateway) sin cambiar el estado. Un
-// error de red o un 5xx pasa a `reconnecting` con espera creciente (tope `maxBackoffMs`); el siguiente `ready` vuelve a `ok`.
+// `retry:` del gateway) sin cambiar el estado. Un error de red o un 5xx pasa a `reconnecting` con espera creciente (tope
+// `maxBackoffMs`); el siguiente `ready` vuelve a `ok`.
 // 401 (clave retirada o rotada) emite `rejected` y 403 (falta el permiso) emite `refused`: ambos paran sin reintentar.
 // Siempre que se para solo (401, 403 o un fallo inesperado del bucle; no al llamar a stop()) queda en `off` y emite
 // `stopped`, para que quien lo creó lo suelte y abra otro cuando haga falta.
