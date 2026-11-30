@@ -65,3 +65,22 @@ test('stop() cancela los reintentos', async () => {
   await wait(100);
   assert.equal(calls.n, n);
 });
+
+test('dos once() a la vez crean un solo emparejado', async () => {
+  let n = 0, status = 'unpaired';
+  const pairLocal = async () => { n++; await wait(30); status = 'ok'; return { status }; };
+  const ap = createAutoPair({ link: { info: () => ({ status }) }, pairLocal, log: { info() {} } });
+  const [a, b] = await Promise.all([ap.once(), ap.once()]);
+  assert.equal(n, 1);
+  assert.deepEqual([a, b], ['paired', 'paired']);
+});
+
+test('start() dos veces deja una sola cadena de reintentos', async () => {
+  const un = { error: 'x', unreachable: true };
+  const { ap, calls } = mk('unpaired', [un], { retryMs: 40, maxMs: 100000 });
+  ap.start(); ap.start();
+  await wait(130);
+  ap.stop();
+  // una cadena: intentos en 0, 40, 80, 120 ms (≈4); dos cadenas serían ≈8
+  assert.ok(calls.n <= 5, `intentos ${calls.n}`);
+});

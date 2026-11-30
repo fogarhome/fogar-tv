@@ -207,3 +207,18 @@ test('orden local: saca el código con fogar-gw y lo canjea por la misma ruta', 
     assert.equal(g.got[0].client_type, 'screen');
   } finally { await g.stop(); }
 });
+
+test('pairLocal concurrente con la orden local del mando canjea un solo código', async () => {
+  const g = await fakeGw();
+  const { link } = mkLink();
+  let codes = 0;
+  const f = createGatewayFeature({ link, name: 'Salón', agent: 'salon', log: nolog,
+    discover: { ...discover, probe: h => discover.probe(h === '127.0.0.1' ? g.host : h) },
+    pair: { ...pair, localCode: async () => { codes++; await new Promise(r => setTimeout(r, 30)); return { code: '123456' }; } } });
+  try {
+    const [a, b, c] = await Promise.all([f.pairLocal(), f.commands[0].run({ t: 'gateway', op: 'local' }), f.pairLocal()]);
+    assert.equal(codes, 1);
+    assert.equal(g.got.length, 1);
+    assert.equal(a.status, 'ok'); assert.equal(b.status, 'ok'); assert.equal(c.status, 'ok');
+  } finally { await g.stop(); }
+});

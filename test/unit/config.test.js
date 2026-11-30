@@ -153,6 +153,13 @@ test('config: el Gateway de voz se lee del entorno y TV_AGENT cambia el agente',
   assert.equal(c.AGENT, 'otro');
 });
 
+test('config: TV_AUTOPAIR activa el emparejado automático por defecto y se apaga con 0/off/false', () => {
+  const E = { HOME: '/h', PATH: '' };
+  assert.equal(loadConfig(E).AUTOPAIR, true);
+  for (const v of ['1', 'on', '', ' true ']) assert.equal(loadConfig({ ...E, TV_AUTOPAIR: v }).AUTOPAIR, true, v);
+  for (const v of ['0', 'off', 'false', ' OFF ', 'False']) assert.equal(loadConfig({ ...E, TV_AUTOPAIR: v }).AUTOPAIR, false, v);
+});
+
 test('config: TV_ADB y TV_INPUT se recortan; sin ellas valen vacío', () => {
   const c = loadConfig({ HOME: '/h', PATH: '', TV_ADB: ' 192.168.1.22:5555 ', TV_INPUT: ' a/b ', TV_TDT: ' c/d ' });
   assert.equal(c.ADB, '192.168.1.22:5555');

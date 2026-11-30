@@ -651,7 +651,7 @@ async function extraScenes(admin) {
   gwf = await startFakeGateway();
   // TV_NAME=Salón: el nombre de la pantalla con el que se hicieron las capturas de referencia
   // TV_GATEWAY_PORT: el gateway falso es «el de este equipo» (la búsqueda no mira el 8004 ni la tailnet del Mac)
-  srv = await start({ cdpPort: cdp.port, env: { TV_NAME: 'Salón', TV_GATEWAY_PORT: String(gwf.port) },
+  srv = await start({ cdpPort: cdp.port, env: { TV_NAME: 'Salón', TV_GATEWAY_PORT: String(gwf.port), TV_AUTOPAIR: '0' },
     files: { 'devices.json': DEVICES, 'access.json': ACCESS, 'gateway.json': { url: gwf.url, key: gwf.key, name: 'green-house' } } });
   try {
     await cdp.waitFor(m => m.method === 'Runtime.addBinding' && m.params.name === '__tvFocus', 10000);

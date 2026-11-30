@@ -26,9 +26,16 @@ function createGatewayFeature({ link, name, agent, port = discoverDefault.PORT, 
     return link.info();
   }
 
+  /** Una sola a la vez (el arranque y la orden del mando comparten la misma): cada una sacaría un código y crearía un cliente.
+   *  @type {Promise<any> | null} */
+  let localFlight = null;
   /** Empareja con el gateway de este equipo sacando el código con `fogar-gw`; `unreachable`: no hay gateway local.
    *  @returns {Promise<{ error: string, unreachable?: true } | ReturnType<typeof link.info>>} */
-  async function pairLocal() {
+  function pairLocal() {
+    if (!localFlight) localFlight = pairLocalNow().finally(() => { localFlight = null; });
+    return localFlight;
+  }
+  async function pairLocalNow() {
     const g = await discover.probe('127.0.0.1', { port });
     if (!g) return { error: 'No hay un gateway en este equipo', unreachable: true };
     const c = await pair.localCode({ name, agent });

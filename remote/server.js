@@ -208,7 +208,7 @@ const gateway = createGatewayFeature({ link: gw, name: CFG.NAME, agent: CFG.AGEN
 gw.check();
 // sin clave y con un gateway en este equipo, la tele se empareja sola (solo 127.0.0.1; con clave o revocada no toca nada)
 const autoPair = createAutoPair({ link: gw, pairLocal: gateway.pairLocal, log });
-autoPair.start();
+if (CFG.AUTOPAIR) autoPair.start();
 const speaker = createSpeaker({ runtimeDir: CFG.XDG_RUNTIME_DIR, cmd: CFG.SPEAKER_CMD, log });
 // la conversación en la tele (public/tv-agent.js, se inyecta una vez por página). `context` se lee en cada pintada:
 // `page` (URL, escenario, reposo) decide el formato (src/tv/agent-form.js: app de contenido → píldora) y `playback`

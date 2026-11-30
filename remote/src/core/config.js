@@ -53,6 +53,7 @@ function loadConfig(env = process.env, { hostname = os.hostname() } = {}) {
     STATE_DIR,                                                  // todo el estado: token, *.json y stage/
     STAGE_DIR: path.join(STATE_DIR, 'stage'),
     GATEWAY_URL: (env.TV_GATEWAY_URL || '').trim(),             // Fogar Gateway escrito a mano: ws://<host>:8004/ws/stream; manda sobre gateway.json
+    AUTOPAIR: !/^(0|off|false)$/i.test((env.TV_AUTOPAIR || '').trim()), // emparejarse sola con el gateway de este equipo al arrancar
     GATEWAY_PORT: Number(env.TV_GATEWAY_PORT) || 8004,           // puerto del Fogar Gateway al buscarlo (este equipo, tailnet) y por defecto
     GATEWAY_KEY: (env.TV_GATEWAY_KEY || '').trim(),             // shortcut: clave antigua hasta emparejar con el gateway nuevo; luego, solo gateway.json
     SPEAKER_CMD: speakerCmd(env.TV_SPEAKER_CMD),   // altavoz de la tele (stdin = PCM16 24 kHz mono); vacío = pw-cat

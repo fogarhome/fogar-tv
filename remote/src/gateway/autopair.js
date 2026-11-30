@@ -12,9 +12,16 @@
 function createAutoPair({ link, pairLocal, log, retryMs = 60_000, maxMs = 600_000 }) {
   /** @type {ReturnType<typeof setTimeout> | null} */
   let timer = null;
-  let stopped = false;
+  let gen = 0;                                  // cada start()/stop() lo sube: un tick de antes no reprograma nada
+  /** @type {Promise<'paired'|'skipped'|'unreachable'|'failed'> | null} */
+  let flight = null;                            // un solo emparejado a la vez: dos once() comparten el mismo
   /** @returns {Promise<'paired'|'skipped'|'unreachable'|'failed'>} */
-  async function once() {
+  function once() {
+    if (!flight) flight = run().finally(() => { flight = null; });
+    return flight;
+  }
+  /** @returns {Promise<'paired'|'skipped'|'unreachable'|'failed'>} */
+  async function run() {
     if (link.info().status !== 'unpaired') return 'skipped';
     let r;
     try { r = await pairLocal(); } catch { r = { error: 'x' }; }
@@ -25,16 +32,16 @@ function createAutoPair({ link, pairLocal, log, retryMs = 60_000, maxMs = 600_00
   }
   function start() {
     stop();
-    stopped = false;
+    const mine = gen;
     const t0 = Date.now();
     const tick = async () => {
       timer = null;
       const r = await once();
-      if (r === 'unreachable' && !stopped && Date.now() - t0 + retryMs <= maxMs) { timer = setTimeout(tick, retryMs); timer.unref?.(); }
+      if (r === 'unreachable' && mine === gen && Date.now() - t0 + retryMs <= maxMs) { timer = setTimeout(tick, retryMs); timer.unref?.(); }
     };
     tick();
   }
-  function stop() { stopped = true; if (timer) clearTimeout(timer); timer = null; }
+  function stop() { gen++; if (timer) clearTimeout(timer); timer = null; }
   return { once, start, stop };
 }
 
