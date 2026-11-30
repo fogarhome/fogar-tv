@@ -39,6 +39,7 @@ const createControl = require('./src/features/control');
 const createSpotify = require('./src/features/spotify');
 const createIdle = require('./src/features/idle');
 const createUsage = require('./src/features/usage');
+const createMissed = require('./src/features/missed');
 const createNetflix = require('./src/features/netflix');
 const { createWatch, intentOf } = require('./src/features/netflix-watch');
 const createYoutube = require('./src/features/youtube');
@@ -68,7 +69,7 @@ const { devOf, meOf } = sessions;
 let cdp = null;
 // el ambiente lo pone el reposo, que se crea más abajo (solo se pide al difundir, cuando ya existe)
 const tv = createTvState({ cdpUp: () => !!(cdp && cdp.ready && cdp.session), clients: ws.clients, ambient: () => idle.ambient(),
-  gateway: () => gw.status() });
+  gateway: () => gw.status(), unseen: () => missed.count() > 0 });
 const { state, publicState, broadcast } = tv;
 
 // ───────────────────────── Chrome (CDP): lo que pasa en la pestaña activa se reparte entre las capacidades
@@ -210,6 +211,9 @@ gw.check();
 // sin clave y con un gateway en este equipo, la tele se empareja sola (solo 127.0.0.1; con clave o revocada no toca nada)
 const autoPair = createAutoPair({ link: gw, pairLocal: gateway.pairLocal, log });
 if (CFG.AUTOPAIR) autoPair.start();
+// avisos que la tele no pudo enseñar (los apunta la tarea del aviso; el mando los lista con la orden `missed`)
+const missed = createMissed({ store: createJsonStore(CFG.FILES.missed, { fallback: [] }),
+  onChange: () => { broadcast(); /* TODO(reposo): aquí se refrescará el icono del reposo (idle) */ } });
 const speaker = createSpeaker({ runtimeDir: CFG.XDG_RUNTIME_DIR, cmd: CFG.SPEAKER_CMD, log });
 // baja solo el stream de Spotify mientras habla un aviso (lo usará el aviso: duck.down() antes de la voz, duck.up() al acabar)
 const duck = createDuck({ runtimeDir: CFG.XDG_RUNTIME_DIR, log });
@@ -253,7 +257,7 @@ const netflixCommands = netflix.commands.map(c => ({ ...c, run: (/** @type {any}
 } }));
 // con la tele por ADB, lo que necesita la pantalla pone antes Fogar TV delante (encender o volver de Tele)
 const screen = tele ? (/** @type {any[]} */ l) => tele.withScreen(l, createTele.SCREEN) : (/** @type {any[]} */ l) => l;
-for (const list of [talk.commands, gateway.commands, netflixCommands, youtube.commands, stage.commands, keyboard.commands, control.commands, spotify.commands, idle.commands,
+for (const list of [talk.commands, gateway.commands, netflixCommands, youtube.commands, stage.commands, keyboard.commands, control.commands, spotify.commands, idle.commands, missed.commands,
   createAccessCommands({ acc, meOf }), tv.commands, ...(tele ? [tele.commands] : [])]) commands.register(screen(list));
 
 /** Una orden del mando (sock), de la API o del MCP (ctx.dev), con los permisos de su dispositivo. */
