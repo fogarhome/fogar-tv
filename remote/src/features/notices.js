@@ -5,7 +5,9 @@
 // la sesión de voz de la tele; estos últimos solo como texto, sin voz, y nunca van a «sin ver». Los turnos de este mismo
 // aparato (`by.self === true`) ya llegan por el WebSocket (talk.js) y se descartan; un `turnId` ya tratado (se recuerdan los
 // últimos 50) también, para que un `resync` o una reanudación no lo repitan.
-// Qué hacer se decide AL `turn_start` con noticePolicy y una foto de la tele en ese momento (policyCtx):
+// Qué hacer se decide AL `turn_start` con noticePolicy y una foto de la tele en ese momento (policyCtx); si el aviso tuvo
+// que esperar en la cola, se vuelve a decidir con otra foto justo antes de salir (la tele pudo cambiar mientras: un «pon
+// Netflix» → solo tarjeta; TDT o apagada → «sin ver»). Una tarjeta no pasa a hablar al salir: su audio no se guardó.
 //   miss       → el texto se acumula y, en el turn_end, va a missed.add (si no está vacío); nada en la tele;
 //   card       → tarjeta del agente (la misma vista que un turno propio), sin voz;
 //   speak      → tarjeta y voz por el altavoz de la tele; la tarjeta se da por terminada cuando acaba de sonar;
@@ -29,7 +31,7 @@ const MAX_BUFFER = 24_000 * 2 * 120;    // bytes de audio guardados como mucho m
 /** Un aviso abierto. `voice`: null (aún no suena o ya no), 'opening' (bajando la música), 'on', 'ending' (tras end).
  * @typedef {{ id: string, conversation: string, action: Action, media: number, text: string, pcm: Buffer[], bytes: number,
  *   at: number, ended: boolean, painted: boolean, voice: null | 'opening' | 'on' | 'ending', ducked: boolean,
- *   samples: number, first: number, idleT: any, endT: any, yielded: boolean }} Item */
+ *   samples: number, first: number, idleT: any, endT: any, yielded: boolean, peer: boolean, queued: boolean }} Item */
 
 /**
  * @param {{
@@ -166,6 +168,40 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     else if (it.voice === 'on') yieldView(it, 'voz cortada');   // un turno propio cogió el altavoz (silence → stop)
   }
 
+  /** Qué dice la política ahora (null si no se puede leer el estado de la tele). @returns {{ action: Action, media: number } | null} */
+  function decide() {
+    try { const s = policyCtx(); return { action: noticePolicy({ ...s, night }), media: s.media }; }
+    catch (e) { log.warn('avisos: no se pudo leer el estado de la tele', e); return null; }
+  }
+
+  /** Un aviso «miss» acabado: a «sin ver» (si tiene texto). @param {Item} it */
+  function toMissed(it) {
+    drop(it);
+    const text = it.text.trim();
+    if (text) { missed.add({ text, conversation: it.conversation }); log.info(`avisos: ${it.id} a «sin ver»`); }
+  }
+
+  /** El aviso que esperó en la cola, justo antes de salir: se vuelve a decidir con la tele de ahora. Devuelve false si ya
+   *  no sale (va a «sin ver», o es de otro aparato y Fogar TV ya no está delante). @param {Item} it */
+  function redecide(it) {
+    const d = decide();
+    if (!d) return true;                                 // sin foto nueva: lo decidido al llegar
+    let action = d.action;
+    if (it.peer && action !== 'miss') action = 'card';
+    if (it.action === 'card' && action !== 'miss') action = 'card';   // su audio no se guardó: no puede pasar a hablar
+    it.media = d.media;
+    if (action !== it.action) log.info(`avisos: ${it.id} → ${action} al salir de la cola`);
+    if (action === 'miss') {
+      it.action = 'miss'; it.pcm = []; it.bytes = 0;
+      if (it.peer) drop(it);                             // otro aparato: nunca a «sin ver»
+      else if (it.ended) toMissed(it);                   // si no, en su turn_end, como un «miss» desde el principio
+      return false;
+    }
+    if (action === 'card') { it.pcm = []; it.bytes = 0; }
+    it.action = action;
+    return true;
+  }
+
   /** Pasa el siguiente de la cola si la tele está libre; si no, se vuelve a mirar en pollMs. */
   function pump() {
     clearTimeout(pollT); pollT = null;
@@ -177,6 +213,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
       }
       if (isBusy()) { pollT = setTimeout(pump, pollMs); if (pollT.unref) pollT.unref(); return; }
       queue.shift();
+      if (it.queued && !redecide(it)) continue;
       active = it;
       paint(it);
       if (voiceful(it) && it.pcm.length) openVoice(it);
@@ -194,12 +231,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
   function onEnd(it) {
     it.ended = true;
     clearTimeout(it.idleT);
-    if (it.action === 'miss') {
-      drop(it);
-      const text = it.text.trim();
-      if (text) { missed.add({ text, conversation: it.conversation }); log.info(`avisos: ${it.id} a «sin ver»`); }
-      return;
-    }
+    if (it.action === 'miss') { toMissed(it); return; }
     if (active === it) endActive(it);
     else pump();                                         // en la cola: se trata al llegarle el turno
   }
@@ -215,24 +247,24 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     const peer = !push && !!by && by.self === false && !!conv && ev.conversation === conv;
     if (!push && !peer) return;
     remember(id);
-    /** @type {Action} */ let action = 'miss';
-    let media = 0;
-    try {
-      const s = policyCtx();
-      media = s.media;
-      action = noticePolicy({ ...s, night });
-    } catch (e) { log.warn('avisos: no se pudo leer el estado de la tele', e); }
+    const d = decide();
+    /** @type {Action} */ let action = d ? d.action : 'miss';
+    const media = d ? d.media : 0;
     if (peer) {                                          // otro aparato: solo texto y solo si Fogar TV está delante
       if (action === 'miss') return;
       action = 'card';
     }
     /** @type {Item} */
     const it = { id, conversation: typeof ev.conversation === 'string' ? ev.conversation : '', action, media, text: '', pcm: [], bytes: 0,
-      at: now(), ended: false, painted: false, voice: null, ducked: false, samples: 0, first: 0, idleT: null, endT: null, yielded: false };
+      at: now(), ended: false, painted: false, voice: null, ducked: false, samples: 0, first: 0, idleT: null, endT: null, yielded: false,
+      peer, queued: false };
     items.set(id, it);
     touch(it);
     log.info(`avisos: ${peer ? 'turno de otro aparato' : 'aviso'} ${id} → ${action}`);
-    if (action !== 'miss') { queue.push(it); pump(); }
+    if (action !== 'miss') {
+      queue.push(it); pump();
+      if (queue.includes(it)) it.queued = true;          // espera: al salir se vuelve a decidir (si no, ya se decidió ahora)
+    }
   }
 
   /** @param {any} ev */

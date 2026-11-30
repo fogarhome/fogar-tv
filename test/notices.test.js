@@ -362,3 +362,65 @@ test('con Chrome caído (screen false) el aviso va a «sin ver» y no pinta ni s
   assert.deepEqual(t.missed.items, [{ text: 'Aviso.', conversation: 'c1' }]);
   assert.deepEqual(t.calls, [], 'nada en la tele: ni tarjeta ni voz ni música');
 });
+
+test('en la cola se vuelve a decidir al salir: si ya hay vídeo, solo tarjeta (sin voz ni música) (I4)', async () => {
+  const t = make({ busy: true, ctx: { music: true } });                  // al llegar: speak-duck
+  t.ev.start('a'); t.ev.token('a', 'Hola.'); t.ev.audio('a'); t.ev.end('a');
+  await until(() => t.state.busyCalls >= 2, 'que espere en la cola');
+  t.state.ctx = { ...t.state.ctx, media: 1 };                             // el turno propio fue «pon Netflix»
+  t.state.busy = false;
+  await until(() => has(t, 'done'), 'la tarjeta');
+  assert.deepEqual(t.kinds(), ['turn', 'fogar', 'done']);
+  assert.equal(t.calls.find(c => c[0] === 'turn')[1], 'island', 'con vídeo, en la isla');
+  assert.deepEqual(t.missed.items, []);
+});
+
+test('en la cola se vuelve a decidir al salir: si la tele pasó a TDT, a «sin ver» y nada en pantalla (I4)', async () => {
+  const t = make({ busy: true });
+  t.ev.start('a'); t.ev.token('a', 'Aviso.'); t.ev.audio('a'); t.ev.end('a');
+  await until(() => t.state.busyCalls >= 2, 'que espere en la cola');
+  t.state.ctx = { ...t.state.ctx, known: true, power: 'on', src: 'tv' };
+  t.state.busy = false;
+  await until(() => t.missed.items.length === 1, 'que vaya a «sin ver»');
+  assert.deepEqual(t.missed.items, [{ text: 'Aviso.', conversation: 'c1' }]);
+  assert.deepEqual(t.calls, [], 'ni tarjeta ni voz ni música');
+  // la cola sigue: el siguiente (con Fogar TV ya delante) se enseña
+  t.state.ctx = { ...t.state.ctx, src: 'fogar' };
+  t.ev.start('b'); t.ev.token('b', 'Otro.'); t.ev.end('b');
+  await until(() => has(t, 'done'));
+});
+
+test('en la cola, si se apaga antes de su turn_end, va a «sin ver» al acabar el turno (I4)', async () => {
+  const t = make({ busy: true });
+  t.ev.start('a'); t.ev.token('a', 'Uno ');
+  await until(() => t.state.busyCalls >= 2, 'que espere en la cola');
+  t.state.ctx = { ...t.state.ctx, known: true, power: 'off', src: null };
+  t.state.busy = false;
+  await until(() => t.logs.some(l => /a → miss al salir de la cola/.test(l)), 'la nueva decisión');
+  assert.deepEqual(t.missed.items, [], 'aún no: espera al turn_end, como un «miss» desde el principio');
+  t.ev.token('a', 'dos.'); t.ev.audio('a'); t.ev.end('a');
+  assert.deepEqual(t.missed.items, [{ text: 'Uno dos.', conversation: 'c1' }]);
+  assert.deepEqual(t.calls, []);
+});
+
+test('en la cola con la situación igual, sale como estaba decidido (habla) (I4)', async () => {
+  const t = make({ busy: true, ctx: { music: true } });
+  t.ev.start('a'); t.ev.token('a', 'Hola.'); t.ev.audio('a'); t.ev.end('a');
+  await until(() => t.state.busyCalls >= 2, 'que espere en la cola');
+  t.state.busy = false;
+  await until(() => has(t, 'end'), 'la voz');
+  assert.deepEqual(t.kinds().filter(k => ['down', 'start', 'write', 'end'].includes(k)), ['down', 'start', 'write', 'end']);
+});
+
+test('el audio guardado en la cola tiene tope (~2 min) (I4)', async () => {
+  const t = make({ busy: true });
+  t.ev.start('a'); t.ev.token('a', 'Largo.');
+  const MB = 1024 * 1024;
+  for (let i = 0; i < 7; i++) t.ev.audio('a', MB);
+  t.ev.end('a');
+  t.state.busy = false;
+  await until(() => has(t, 'end'), 'la voz');
+  const written = t.calls.filter(c => c[0] === 'write').reduce((a, c) => a + c[1], 0);
+  assert.ok(written <= 24_000 * 2 * 120, `escrito ${written}`);
+  assert.equal(written, 5 * MB, 'lo que cabía, entero');
+});
