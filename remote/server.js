@@ -40,6 +40,7 @@ const createSpotify = require('./src/features/spotify');
 const createIdle = require('./src/features/idle');
 const createUsage = require('./src/features/usage');
 const createMissed = require('./src/features/missed');
+const createNotices = require('./src/features/notices');
 const createNetflix = require('./src/features/netflix');
 const { createWatch, intentOf } = require('./src/features/netflix-watch');
 const createYoutube = require('./src/features/youtube');
@@ -215,9 +216,8 @@ if (CFG.AUTOPAIR) autoPair.start();
 const missed = createMissed({ store: createJsonStore(CFG.FILES.missed, { fallback: [] }), log,
   onChange: () => { broadcast(); /* TODO(reposo): aquí se refrescará el icono del reposo (idle) */ } });
 const speaker = createSpeaker({ runtimeDir: CFG.XDG_RUNTIME_DIR, cmd: CFG.SPEAKER_CMD, log });
-// baja solo el stream de Spotify mientras habla un aviso (lo usará el aviso: duck.down() antes de la voz, duck.up() al acabar)
+// baja solo el stream de Spotify mientras habla un aviso (duck.down() antes de la voz, duck.up() al acabar o cortarse)
 const duck = createDuck({ runtimeDir: CFG.XDG_RUNTIME_DIR, log });
-void duck;                              // aún sin usar: el aviso lo recibe en la siguiente tarea
 // la conversación en la tele (public/tv-agent.js, se inyecta una vez por página). `context` se lee en cada pintada:
 // `page` (URL, escenario, reposo) decide el formato (src/tv/agent-form.js: app de contenido → píldora) y `playback`
 // (vídeo grande que avanza, de page-poll; no `media`, que salta con un tráiler) es la reserva y el tinte. El escenario
@@ -247,6 +247,20 @@ async function pauseMedia() {
 }
 const tele = androidTv ? createTele({ tv: androidTv, state, broadcast, watched: () => ws.clients().size > 0, pause: pauseMedia, onOff: () => idle.fresh(), log }) : null;
 const talk = createTalk({ gw, cfg: CFG, media: () => state.media, view: talkView, speaker, log });
+// avisos del agente (y turnos de otros aparatos) que llegan por /events: tarjeta, voz o «sin ver», según cómo esté la tele
+// al llegar (src/features/notice-policy.js). Spotify «suena» si el último «ahora suena» (el de nowplaying.js, el que usa el
+// reposo) dice que suena en este altavoz (spotifyd); la hora es la local de TV_TZ. Esperan mientras haya un turno propio
+// o su voz siga sonando.
+const noticeHour = () => {
+  try { return Number(new Intl.DateTimeFormat('en-GB', { timeZone: CFG.PLACE.tz, hour: 'numeric', hourCycle: 'h23' }).format(new Date())) % 24; }
+  catch { return new Date().getHours(); }
+};
+const notices = createNotices({ link: gw, night: CFG.NOTICE_NIGHT, view: talkView, speaker, duck, missed, log, busy: () => talk.engaged(),
+  policyCtx: () => {
+    const n = spotify.now.get();
+    return { known: !!CFG.ADB, power: state.tv ? state.tv.power : null, src: state.tv ? state.tv.src : null, media: state.media,
+      music: !!(n && n.playing && n.device && n.device.name === CFG.SP_DEVICE), hour: noticeHour() };
+  } });
 
 // ───────────────────────── órdenes: cada una con su permiso al lado, en su capacidad
 const commands = createCommands({ permsOf: acc.permsOf, onUse: () => idle.touch(), log });
@@ -316,4 +330,4 @@ if (tele) {
     .then(v => { if (!v) log.info('tele: PipeWire no responde (¿sin salida de audio?): no se ha dejado al 100 % sin silencio'); });
   tele.start();
 }
-process.on('SIGTERM', () => { autoPair.stop(); androidTv?.close(); process.exit(0); });
+process.on('SIGTERM', () => { autoPair.stop(); notices.stop(); androidTv?.close(); process.exit(0); });

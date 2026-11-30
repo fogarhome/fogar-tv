@@ -1,0 +1,280 @@
+'use strict';
+// @ts-check
+// Avisos del agente en la tele: convierte los eventos de `/events` (link.onEvents) en tarjeta, voz o «sin ver».
+// Solo atiende los turnos con `origin: 'push'` (avisos) y los de otros aparatos (`by.self === false`) en la conversación de
+// la sesión de voz de la tele; estos últimos solo como texto, sin voz, y nunca van a «sin ver». Los turnos de este mismo
+// aparato (`by.self === true`) ya llegan por el WebSocket (talk.js) y se descartan; un `turnId` ya tratado (se recuerdan los
+// últimos 50) también, para que un `resync` o una reanudación no lo repitan.
+// Qué hacer se decide AL `turn_start` con noticePolicy y una foto de la tele en ese momento (policyCtx):
+//   miss       → el texto se acumula y, en el turn_end, va a missed.add (si no está vacío); nada en la tele;
+//   card       → tarjeta del agente (la misma vista que un turno propio), sin voz;
+//   speak      → tarjeta y voz por el altavoz de la tele; la tarjeta se da por terminada cuando acaba de sonar;
+//   speak-duck → igual, bajando la música (duck) antes del primer frame (con tope de espera) y subiéndola al acabar o al cortarse.
+// Un aviso a la vez y en orden de llegada. Con la tele ocupada (busy: turno propio abierto o voz sonando) espera en la cola,
+// mirando cada pollMs, y nunca habla encima; si espera más de maxWaitMs sale como tarjeta sin voz (cuando quede libre).
+// Un turn_error o stop() dejan altavoz y música como estaban. El registro solo lleva ids, tipos y cuentas: nunca el texto.
+const { noticePolicy } = require('./notice-policy');
+
+const SEEN_MAX = 50;                    // turnIds ya tratados que se recuerdan
+const DUCK_WAIT_MS = 1000;              // lo más que la voz espera a que baje la música (down puede tardar ~9 s)
+const RATE_MS = 24;                     // muestras por ms del PCM de los avisos (24 kHz)
+const IDLE_GRACE_MS = 5000;             // tras end, si el altavoz no avisa, se da por acabado lo estimado más esto
+const TURN_IDLE_MS = 60_000;            // un turno sin eventos en esto se da por acabado (un turn_end perdido no atasca la cola)
+const MAX_BUFFER = 24_000 * 2 * 120;    // bytes de audio guardados como mucho mientras el aviso espera (~2 min)
+
+/** @typedef {'miss' | 'card' | 'speak' | 'speak-duck'} Action */
+/** Un aviso abierto. `voice`: null (aún no suena o ya no), 'opening' (bajando la música), 'on', 'ending' (tras end).
+ * @typedef {{ id: string, conversation: string, action: Action, media: number, text: string, pcm: Buffer[], bytes: number,
+ *   at: number, ended: boolean, painted: boolean, voice: null | 'opening' | 'on' | 'ending', ducked: boolean,
+ *   samples: number, first: number, idleT: any, endT: any }} Item */
+
+/**
+ * @param {{
+ *   link: { onEvents: (fn: (ev: any) => void) => () => void, conversation: () => string | null },
+ *   policyCtx: () => { known: boolean, power: 'on'|'off'|null, src: 'fogar'|'tv'|null, media: number, music: boolean, hour: number },
+ *   night: { from: number, to: number } | null,
+ *   view: { turn: (mode: 'island' | 'panel', o?: { voice: boolean }) => void, fogar: (t: string) => void, done: () => void },
+ *   speaker: { start: () => void, write: (pcm: Buffer) => void, end: () => void, stop: () => void, onIdle?: (fn: () => void) => any },
+ *   duck: { down: () => Promise<void>, up: () => Promise<void> },
+ *   missed: { add: (e: { text: string, conversation: string }) => void },
+ *   busy: () => boolean, log?: { info: Function, warn: Function },
+ *   pollMs?: number, maxWaitMs?: number, now?: () => number, duckWaitMs?: number, turnIdleMs?: number, graceMs?: number,
+ * }} deps
+ */
+module.exports = function createNotices({ link, policyCtx, night, view, speaker, duck, missed, busy, log = { info() {}, warn() {} },
+  pollMs = 500, maxWaitMs = 60_000, now = Date.now, duckWaitMs = DUCK_WAIT_MS, turnIdleMs = TURN_IDLE_MS, graceMs = IDLE_GRACE_MS }) {
+  /** @type {Map<string, Item>} */ const items = new Map();   // abiertos: los «miss», los de la cola y el activo
+  /** @type {Item[]} */ let queue = [];
+  /** @type {Item | null} */ let active = null;
+  /** @type {string[]} */ const seen = [];
+  /** @type {any} */ let pollT = null;
+  let stopped = false;
+
+  /** @param {string} k @param {...any} a */
+  function v(k, ...a) { try { /** @type {any} */ (view)[k](...a); } catch (e) { log.warn('avisos: vista con error', e); } }
+  /** @param {'start' | 'write' | 'end' | 'stop'} k @param {any} [a] */
+  function spk(k, a) { try { speaker[k](a); } catch (e) { log.warn('avisos: altavoz con error', e); } }
+  const isBusy = () => { try { return !!busy(); } catch { return false; } };
+  const voiceful = (/** @type {Item} */ it) => it.action === 'speak' || it.action === 'speak-duck';
+
+  /** @param {string} id */
+  function remember(id) { seen.push(id); if (seen.length > SEEN_MAX) seen.shift(); }
+
+  /** La música vuelve como estaba (una vez por aviso). @param {Item} it */
+  function duckUp(it) {
+    if (!it.ducked) return;
+    it.ducked = false;
+    try { Promise.resolve(duck.up()).catch(e => log.warn('avisos: duck.up con error', e)); } catch (e) { log.warn('avisos: duck.up con error', e); }
+  }
+  /** Espera a `f()` como mucho duckWaitMs (si tarda más, se sigue igual). @param {() => Promise<void>} f */
+  function capped(f) {
+    /** @type {any} */ let t = null;
+    const cap = new Promise(r => { t = setTimeout(r, duckWaitMs); if (t.unref) t.unref(); });
+    /** @type {Promise<void>} */ let p;
+    try { p = Promise.resolve(f()); } catch (e) { p = Promise.reject(e); }
+    p = p.catch(e => log.warn('avisos: duck.down con error', e));
+    return Promise.race([p, cap]).finally(() => clearTimeout(t));
+  }
+
+  /** Reinicia el plazo sin eventos del aviso: al vencer, se da por acabado con lo que llegó. @param {Item} it */
+  function touch(it) {
+    clearTimeout(it.idleT);
+    it.idleT = setTimeout(() => { if (items.get(it.id) === it && !it.ended) { log.warn(`avisos: ${it.id} sin eventos, se da por acabado`); onEnd(it); } }, turnIdleMs);
+    if (it.idleT.unref) it.idleT.unref();
+  }
+  /** @param {Item} it */
+  function drop(it) { clearTimeout(it.idleT); clearTimeout(it.endT); if (items.get(it.id) === it) items.delete(it.id); }
+
+  /** La tarjeta, con el texto que haya (sin texto no se pinta: un aviso vacío no deja nada). @param {Item} it */
+  function paint(it) {
+    if (!it.text.trim()) return;
+    if (!it.painted) { it.painted = true; v('turn', it.media === 1 ? 'island' : 'panel', { voice: false }); }
+    v('fogar', it.text);
+  }
+
+  /** @param {Item} it @param {Buffer} pcm */
+  function write(it, pcm) {
+    if (!it.samples) it.first = now();
+    it.samples += pcm.length >> 1;
+    spk('write', pcm);
+  }
+
+  /** Abre la voz del aviso activo: (con música, la baja primero, con tope) arranca el altavoz y suelta lo guardado. @param {Item} it */
+  function openVoice(it) {
+    it.voice = 'opening';
+    const go = () => {
+      if (stopped || active !== it || it.voice !== 'opening') return;        // cortado o con error mientras bajaba la música
+      if (isBusy()) { mute(it); log.info(`avisos: ${it.id} sin voz, la tele se ocupó`); if (it.ended) finish(it); return; }
+      it.voice = 'on';
+      spk('start');
+      const held = it.pcm; it.pcm = []; it.bytes = 0;
+      for (const b of held) write(it, b);
+      if (it.ended) closeVoice(it);
+    };
+    if (it.action === 'speak-duck') { it.ducked = true; capped(() => duck.down()).then(go); } else go();
+  }
+
+  /** Fin del turno con voz: el altavoz vacía lo que le queda y avisa con onIdle (si no, por tiempo). @param {Item} it */
+  function closeVoice(it) {
+    it.voice = 'ending';
+    spk('end');
+    clearTimeout(it.endT);
+    it.endT = setTimeout(() => { if (active === it) finish(it); }, Math.max(0, it.first + it.samples / RATE_MS - now()) + graceMs);
+    if (it.endT.unref) it.endT.unref();
+  }
+
+  /** El aviso activo termina: la música vuelve, la tarjeta se da por terminada y pasa el siguiente. @param {Item} it */
+  function finish(it) {
+    drop(it);
+    it.voice = null;
+    duckUp(it);
+    if (it.painted) v('done');
+    if (active === it) active = null;
+    pump();
+  }
+
+  /** El aviso sigue solo como tarjeta: lo que quede de su audio ya no suena y la música vuelve. @param {Item} it */
+  function mute(it) { it.voice = null; it.action = 'card'; it.pcm = []; it.bytes = 0; duckUp(it); }
+
+  /** Corta el aviso activo sin dejar nada a medias (turn_error, stop). @param {Item} it */
+  function abort(it) {
+    const sounding = it.voice === 'on' || it.voice === 'ending';
+    it.voice = null;                                     // antes del stop: su onIdle ya no es de este aviso
+    if (sounding) spk('stop');
+    duckUp(it);
+  }
+
+  /** El altavoz acabó (vació tras end) o lo cortó alguien (un turno propio: silence → stop). */
+  function onSpeakerIdle() {
+    const it = active;
+    if (stopped || !it) return;
+    if (it.voice === 'ending') finish(it);
+    else if (it.voice === 'on') { mute(it); log.info(`avisos: ${it.id} cortado`); }   // cortado a mitad: lo que quede ya no suena
+  }
+
+  /** Pasa el siguiente de la cola si la tele está libre; si no, se vuelve a mirar en pollMs. */
+  function pump() {
+    clearTimeout(pollT); pollT = null;
+    while (!stopped && !active && queue.length) {
+      const it = queue[0];
+      if (voiceful(it) && now() - it.at >= maxWaitMs) {  // demasiado tarde para hablar: solo tarjeta
+        it.action = 'card'; it.pcm = []; it.bytes = 0;
+        log.info(`avisos: ${it.id} esperó demasiado, sale sin voz`);
+      }
+      if (isBusy()) { pollT = setTimeout(pump, pollMs); if (pollT.unref) pollT.unref(); return; }
+      queue.shift();
+      active = it;
+      paint(it);
+      if (voiceful(it) && it.pcm.length) openVoice(it);
+      if (it.ended && active === it && it.voice !== 'opening') endActive(it);
+    }
+  }
+
+  /** turn_end (o plazo vencido) del aviso activo. @param {Item} it */
+  function endActive(it) {
+    if (it.voice === 'on') closeVoice(it);
+    else if (it.voice !== 'opening' && it.voice !== 'ending') finish(it);   // 'opening': lo cierra openVoice al arrancar
+  }
+
+  /** @param {Item} it */
+  function onEnd(it) {
+    it.ended = true;
+    clearTimeout(it.idleT);
+    if (it.action === 'miss') {
+      drop(it);
+      const text = it.text.trim();
+      if (text) { missed.add({ text, conversation: it.conversation }); log.info(`avisos: ${it.id} a «sin ver»`); }
+      return;
+    }
+    if (active === it) endActive(it);
+    else pump();                                         // en la cola: se trata al llegarle el turno
+  }
+
+  /** @param {any} ev */
+  function onStart(ev) {
+    const id = String(ev.turnId || '');
+    if (!id || seen.includes(id)) return;
+    const by = ev.by;
+    if (by && by.self === true) { remember(id); return; }          // este mismo aparato: ya llegó por el WebSocket
+    const push = ev.origin === 'push';
+    const conv = link.conversation();
+    const peer = !push && !!by && by.self === false && !!conv && ev.conversation === conv;
+    if (!push && !peer) return;
+    remember(id);
+    /** @type {Action} */ let action = 'miss';
+    let media = 0;
+    try {
+      const s = policyCtx();
+      media = s.media;
+      action = noticePolicy({ ...s, night });
+    } catch (e) { log.warn('avisos: no se pudo leer el estado de la tele', e); }
+    if (peer) {                                          // otro aparato: solo texto y solo si Fogar TV está delante
+      if (action === 'miss') return;
+      action = 'card';
+    }
+    /** @type {Item} */
+    const it = { id, conversation: typeof ev.conversation === 'string' ? ev.conversation : '', action, media, text: '', pcm: [], bytes: 0,
+      at: now(), ended: false, painted: false, voice: null, ducked: false, samples: 0, first: 0, idleT: null, endT: null };
+    items.set(id, it);
+    touch(it);
+    log.info(`avisos: ${peer ? 'turno de otro aparato' : 'aviso'} ${id} → ${action}`);
+    if (action !== 'miss') { queue.push(it); pump(); }
+  }
+
+  /** @param {any} ev */
+  function onEvent(ev) {
+    if (stopped || !ev) return;
+    if (ev.type === 'turn_start') return onStart(ev);
+    const it = items.get(String(ev.turnId || ''));
+    if (!it || it.ended) return;
+    switch (ev.type) {
+      case 'token':
+        touch(it);
+        it.text += String(ev.text || '');
+        if (active === it) paint(it);
+        return;
+      case 'audio': {
+        touch(it);
+        if (!voiceful(it) || !Buffer.isBuffer(ev.pcm) || !ev.pcm.length) return;
+        if (active === it) {
+          if (it.voice === 'on') write(it, ev.pcm);
+          else if (it.voice === null) { it.pcm.push(ev.pcm); openVoice(it); }
+          else if (it.voice === 'opening') it.pcm.push(ev.pcm);
+        } else if (it.bytes + ev.pcm.length <= MAX_BUFFER) { it.pcm.push(ev.pcm); it.bytes += ev.pcm.length; }
+        return;
+      }
+      case 'turn_end': return onEnd(it);
+      case 'turn_error':
+        log.warn(`avisos: ${it.id} con error`);
+        drop(it);
+        it.ended = true;
+        queue = queue.filter(x => x !== it);
+        if (active === it) {
+          abort(it);
+          if (it.painted) v('done');
+          active = null;
+          pump();
+        }
+        return;
+      default: return;
+    }
+  }
+
+  const offEvents = link.onEvents(onEvent);
+  const offIdle = typeof speaker.onIdle === 'function' ? speaker.onIdle(onSpeakerIdle) : null;
+
+  return {
+    /** Deja de escuchar; lo que sonara se corta y la música vuelve. */
+    stop() {
+      if (stopped) return;
+      const it = active;
+      if (it) abort(it);
+      stopped = true;
+      clearTimeout(pollT); pollT = null;
+      for (const x of items.values()) { clearTimeout(x.idleT); clearTimeout(x.endT); }
+      items.clear(); queue = []; active = null;
+      try { offEvents(); } catch {}
+      if (typeof offIdle === 'function') try { offIdle(); } catch {}
+    },
+  };
+};
