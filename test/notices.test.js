@@ -279,9 +279,11 @@ test('un turno propio que corta el aviso (stop del altavoz): sube la música y n
   t.state.busy = true;
   t.idle();                                    // talk.js para el altavoz (silence → stop → onIdle)
   assert.equal(t.kinds().filter(k => k === 'up').length, 1);
+  const n = t.calls.length;
   t.ev.audio('a'); t.ev.end('a'); await tick();
   assert.equal(t.kinds().filter(k => k === 'write').length, 1);
   assert.ok(!has(t, 'end'), 'el end sería del altavoz del turno propio');
+  assert.deepEqual(t.calls.slice(n), [], 'ni fogar ni done: la vista ya es del turno propio');
 });
 
 test('stop() deja altavoz y música como estaban y deja de escuchar', async () => {
@@ -313,8 +315,42 @@ test('si la tele se ocupa mientras baja la música, el aviso sigue sin voz (no r
   t.state.busy = true;
   t.releaseDown();
   await until(() => has(t, 'up'), 'la música de vuelta');
-  t.ev.audio('a'); t.ev.audio('a'); t.ev.end('a');
-  await until(() => has(t, 'done'));
+  const n = t.calls.length;
+  t.ev.audio('a'); t.ev.audio('a'); t.ev.token('a', ' Más.'); t.ev.end('a'); await tick();
   assert.equal(t.kinds().filter(k => k === 'down').length, 1);
   assert.ok(!has(t, 'start') && !has(t, 'write'));
+  assert.deepEqual(t.calls.slice(n), [], 'cede la vista al turno propio: ni fogar ni done');
+});
+
+test('card activo y el usuario abre un turno: los tokens y el final del aviso ya no tocan la vista (ni fogar ni done)', async () => {
+  const t = make({ ctx: { media: 1 } });       // con vídeo: solo tarjeta
+  t.ev.start('a'); t.ev.token('a', 'Aviso ');
+  t.ev.start('b'); t.ev.token('b', 'Segundo.'); t.ev.end('b');
+  assert.deepEqual(t.kinds(), ['turn', 'fogar'], 'el primero, activo; el segundo, en la cola');
+  t.state.busy = true;                         // el usuario pulsa el micro: talk.js abre su intercambio
+  const n = t.calls.length;
+  t.ev.token('a', 'segunda parte'); t.ev.audio('a'); t.ev.end('a'); await tick();
+  assert.deepEqual(t.calls.slice(n), [], 'nada del aviso encima del turno propio');
+  assert.ok(!t.logs.some(l => /segunda parte/.test(l)));
+  // el hueco queda libre: el siguiente sale cuando la tele vuelve a estar libre
+  t.state.busy = false;
+  await until(() => t.calls.some(c => c[0] === 'fogar' && c[1] === 'Segundo.'), 'el aviso siguiente');
+  assert.deepEqual(t.calls.slice(n).map(c => c[0]), ['turn', 'fogar', 'done']);
+  assert.deepEqual(t.missed.items, [], 'ceder no lo manda a «sin ver»');
+});
+
+test('voz cortada por un turno propio: el aviso cede la vista', async () => {
+  const t = make({ ctx: { music: true } });
+  t.ev.start('a'); t.ev.token('a', 'Hola.'); t.ev.audio('a');
+  t.ev.start('b'); t.ev.token('b', 'Otro.'); t.ev.end('b');
+  await until(() => has(t, 'write'));
+  t.state.busy = true;
+  t.idle();                                    // el turno propio coge el altavoz (silence → stop → onIdle)
+  const n = t.calls.length;
+  t.ev.token('a', ' Y más.'); t.ev.audio('a'); t.ev.end('a'); t.idle(); await tick();
+  assert.deepEqual(t.calls.slice(n), [], 'ni vista, ni altavoz, ni música');
+  assert.equal(t.kinds().filter(k => k === 'up').length, 1, 'la música vuelve una sola vez');
+  assert.deepEqual(t.missed.items, []);
+  t.state.busy = false;
+  await until(() => t.calls.some(c => c[0] === 'fogar' && c[1] === 'Otro.'), 'el hueco quedó libre');
 });

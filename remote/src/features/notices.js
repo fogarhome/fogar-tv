@@ -12,6 +12,9 @@
 //   speak-duck → igual, bajando la música (duck) antes del primer frame (con tope de espera) y subiéndola al acabar o al cortarse.
 // Un aviso a la vez y en orden de llegada. Con la tele ocupada (busy: turno propio abierto o voz sonando) espera en la cola,
 // mirando cada pollMs, y nunca habla encima; si espera más de maxWaitMs sale como tarjeta sin voz (cuando quede libre).
+// Si un turno propio llega con un aviso ya en marcha (el usuario pulsa el micro, o su voz corta la del aviso), el aviso
+// cede: la vista es del turno propio y el aviso ya no la toca (ni texto ni done), la música vuelve, el resto de su turno se
+// ignora y deja el hueco al siguiente. No va a «sin ver»: se enseñó (o sonó) al menos en parte.
 // Un turn_error o stop() dejan altavoz y música como estaban. El registro solo lleva ids, tipos y cuentas: nunca el texto.
 const { noticePolicy } = require('./notice-policy');
 
@@ -26,7 +29,7 @@ const MAX_BUFFER = 24_000 * 2 * 120;    // bytes de audio guardados como mucho m
 /** Un aviso abierto. `voice`: null (aún no suena o ya no), 'opening' (bajando la música), 'on', 'ending' (tras end).
  * @typedef {{ id: string, conversation: string, action: Action, media: number, text: string, pcm: Buffer[], bytes: number,
  *   at: number, ended: boolean, painted: boolean, voice: null | 'opening' | 'on' | 'ending', ducked: boolean,
- *   samples: number, first: number, idleT: any, endT: any }} Item */
+ *   samples: number, first: number, idleT: any, endT: any, yielded: boolean }} Item */
 
 /**
  * @param {{
@@ -87,7 +90,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
 
   /** La tarjeta, con el texto que haya (sin texto no se pinta: un aviso vacío no deja nada). @param {Item} it */
   function paint(it) {
-    if (!it.text.trim()) return;
+    if (it.yielded || !it.text.trim()) return;
     if (!it.painted) { it.painted = true; v('turn', it.media === 1 ? 'island' : 'panel', { voice: false }); }
     v('fogar', it.text);
   }
@@ -104,7 +107,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     it.voice = 'opening';
     const go = () => {
       if (stopped || active !== it || it.voice !== 'opening') return;        // cortado o con error mientras bajaba la música
-      if (isBusy()) { mute(it); log.info(`avisos: ${it.id} sin voz, la tele se ocupó`); if (it.ended) finish(it); return; }
+      if (isBusy()) { yieldView(it, 'la tele se ocupó'); return; }
       it.voice = 'on';
       spk('start');
       const held = it.pcm; it.pcm = []; it.bytes = 0;
@@ -128,13 +131,24 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     drop(it);
     it.voice = null;
     duckUp(it);
-    if (it.painted) v('done');
+    if (!it.yielded && isBusy()) it.yielded = true;     // un turno propio ya tiene la vista: su done no es nuestro
+    if (it.painted && !it.yielded) v('done');
     if (active === it) active = null;
     pump();
   }
 
   /** El aviso sigue solo como tarjeta: lo que quede de su audio ya no suena y la música vuelve. @param {Item} it */
   function mute(it) { it.voice = null; it.action = 'card'; it.pcm = []; it.bytes = 0; duckUp(it); }
+
+  /** Un turno propio tiene ya la tele: el aviso activo cede (sin tocar la vista ni el altavoz, que son del turno propio),
+   *  la música vuelve, el resto de su turno se ignora y pasa el siguiente cuando la tele quede libre.
+   *  @param {Item} it @param {string} why */
+  function yieldView(it, why) {
+    it.yielded = true; it.ended = true;
+    mute(it);
+    log.info(`avisos: ${it.id} cede la tele (${why})`);
+    finish(it);
+  }
 
   /** Corta el aviso activo sin dejar nada a medias (turn_error, stop). @param {Item} it */
   function abort(it) {
@@ -149,7 +163,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     const it = active;
     if (stopped || !it) return;
     if (it.voice === 'ending') finish(it);
-    else if (it.voice === 'on') { mute(it); log.info(`avisos: ${it.id} cortado`); }   // cortado a mitad: lo que quede ya no suena
+    else if (it.voice === 'on') yieldView(it, 'voz cortada');   // un turno propio cogió el altavoz (silence → stop)
   }
 
   /** Pasa el siguiente de la cola si la tele está libre; si no, se vuelve a mirar en pollMs. */
@@ -214,7 +228,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     }
     /** @type {Item} */
     const it = { id, conversation: typeof ev.conversation === 'string' ? ev.conversation : '', action, media, text: '', pcm: [], bytes: 0,
-      at: now(), ended: false, painted: false, voice: null, ducked: false, samples: 0, first: 0, idleT: null, endT: null };
+      at: now(), ended: false, painted: false, voice: null, ducked: false, samples: 0, first: 0, idleT: null, endT: null, yielded: false };
     items.set(id, it);
     touch(it);
     log.info(`avisos: ${peer ? 'turno de otro aparato' : 'aviso'} ${id} → ${action}`);
@@ -227,6 +241,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     if (ev.type === 'turn_start') return onStart(ev);
     const it = items.get(String(ev.turnId || ''));
     if (!it || it.ended) return;
+    if (active === it && ['token', 'audio', 'turn_end', 'turn_error'].includes(ev.type) && isBusy()) return yieldView(it, 'turno propio');
     switch (ev.type) {
       case 'token':
         touch(it);
