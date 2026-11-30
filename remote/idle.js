@@ -57,7 +57,7 @@ const validTz = tz => { try { new Intl.DateTimeFormat('en-GB', { timeZone: tz })
  *   PUB: string, SELF: string, file: string,
  *   place?: { city?: string, lat?: number | null, lon?: number | null, tz?: string },
  *   cdp: { call: Function, session: string | null }, nav: (url: string) => Promise<any>, state: { url: string },
- *   stageKind: () => string | null, onWatch?: () => void, onPlay?: (m: any) => void, onAmbient?: () => void, log?: (...a: any[]) => void,
+ *   stageKind: () => string | null, onWatch?: () => void, onPlay?: (m: any) => void, onAmbient?: () => void, unseen?: () => boolean, log?: (...a: any[]) => void,
  *   fetch?: typeof fetch, nfxRecent?: () => { at: number, items: any[] } | null,
  *   now?: () => number, onFocusOk?: (src: string, block: any) => any,
  *   recents?: () => { key: string, src: string, title: string, url: string, at: number }[],
@@ -67,6 +67,7 @@ const validTz = tz => { try { new Intl.DateTimeFormat('en-GB', { timeZone: tz })
 /** @param {IdleDeps} o */
 function createIdle(o) {
   const { PUB, SELF, cdp, nav, state, stageKind, log = () => {}, fetch: get = fetch, now = Date.now } = o;
+  const unseen = () => !!(o.unseen && o.unseen());   // avisos sin ver (missed se crea después que el reposo: se lee al pedirlo)
   const URL_IDLE = SELF + '/idle.html';
   const CFG_FILE = o.file;
   const BASE = sanitize({ ...DEFAULTS, ...(o.place || {}) }, DEFAULTS); // valores iniciales: TV_CITY, TV_LAT, TV_LON, TV_TZ
@@ -332,7 +333,7 @@ function createIdle(o) {
     return contextSuggestions(s);
   }
   function payload() {
-    return JSON.stringify({ t: 'idle', now: Date.now(), profile, cfg: { city: cfg.city, tz: cfg.tz, dimMin: cfg.dimMin, mode: cfg.mode, music: cfg.music, layout: cfg.layout, rearrangeMin: cfg.rearrangeMin, calm: cfg.calm }, weather, music: hidden('spotify') ? null : music, acts: actList(), suggest: wantSuggestions() });
+    return JSON.stringify({ t: 'idle', now: Date.now(), profile, cfg: { city: cfg.city, tz: cfg.tz, dimMin: cfg.dimMin, mode: cfg.mode, music: cfg.music, layout: cfg.layout, rearrangeMin: cfg.rearrangeMin, calm: cfg.calm }, weather, music: hidden('spotify') ? null : music, acts: actList(), suggest: wantSuggestions(), unseen: unseen() });
   }
   let pTimer = null;
   function push() {
@@ -355,7 +356,7 @@ function createIdle(o) {
   }
   let navT = [];
   function onNav(url) {
-    ambKey = JSON.stringify(ambientOf({ idle: isIdle(url), profile, music })); // el estado de la página ya se difunde
+    ambKey = JSON.stringify(ambientOf({ idle: isIdle(url), profile, music, unseen: unseen() })); // el estado de la página ya se difunde
     for (const t of navT) clearTimeout(t);
     navT = [];
     if (!acts.size || isIdle(url)) { if (isIdle(url)) overlayOn = false; return; }
@@ -365,7 +366,7 @@ function createIdle(o) {
 
   // ───────── ambiente para los mandos: con el reposo en pantalla, su perfil y los dos primeros colores de la carátula
   // ([h, s, l]; el mando los ajusta a su contraste). Se avisa (onAmbient) solo cuando cambia.
-  const ambient = () => ambientOf({ idle: isIdle(state.url), profile, music });
+  const ambient = () => ambientOf({ idle: isIdle(state.url), profile, music, unseen: unseen() });
   let ambKey = '';
   function ambientChanged() {
     const k = JSON.stringify(ambient());
@@ -517,6 +518,7 @@ function createIdle(o) {
 
   return {
     fresh,
+    refresh: push,                                  // cambió algo que la pantalla enseña por su cuenta (avisos sin ver): se empuja ya
     URL_IDLE, isIdle, touch, onNav, run, activity, art, setMusic, ambient, watching: () => clients.size > 0 && cfg.music,
     nfxChanged: () => push(),                       // hay datos nuevos de «Seguir viendo»
     suggest: () => wantSuggestions(),               // lo que enseña ahora «Seguir viendo» (pruebas, depuración)
@@ -532,14 +534,14 @@ function createIdle(o) {
 
 /**
  * Ambiente del reposo para el mando: null si la tele no está en reposo; si no, el perfil y, si suena algo, título,
- * artista y los dos primeros colores de la carátula.
- * @param {{ idle: boolean, profile: string, music: any }} a
+ * artista y los dos primeros colores de la carátula. `unseen` (hay avisos sin ver; nunca su texto) solo va si se da.
+ * @param {{ idle: boolean, profile: string, music: any, unseen?: boolean }} a
  */
-function ambientOf({ idle, profile, music }) {
+function ambientOf({ idle, profile, music, unseen }) {
   if (!idle) return null;
   const m = music && music.title ? { title: music.title, artist: music.artist || '',
     colors: Array.isArray(music.colors) && music.colors.length > 1 ? music.colors.slice(0, 2) : null } : null;
-  return { profile, music: m };
+  return unseen === undefined ? { profile, music: m } : { profile, music: m, unseen };
 }
 
 /** [h, s, l] de la carátula → #rrggbb legible sobre el cristal oscuro; null si no lo es. @param {any} c */

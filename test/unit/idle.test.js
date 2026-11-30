@@ -310,3 +310,90 @@ test('recientes (A3), permisos: invitados no; abrir pide web o música según la
   assert.match(perm({ op: 'focus', k: 'ok' }, P, guest), /privado/);
   assert.match(perm({ op: 'focus', k: 'ok' }, { ...P, music: 'queue' }, {}), /cola/);
 });
+
+// ───────── avisos sin ver: el indicador del reposo (solo un booleano; el texto de un aviso nunca sale por aquí)
+test('el ambiente lleva unseen y cambia cuando cambia missed (y avisa a los mandos)', t => {
+  let n = 0, avisos = 0;
+  const { idle, state } = make(t, { unseen: () => n > 0, onAmbient: () => { avisos++; } });
+  state.url = idle.URL_IDLE;
+  assert.equal(idle.ambient().unseen, false);
+  n = 1;
+  assert.equal(idle.ambient().unseen, true, 'se lee al pedirlo, no al crear el reposo');
+  const antes = avisos;
+  idle.refresh();
+  assert.equal(avisos, antes + 1, 'un cambio de missed avisa del ambiente');
+  idle.refresh();
+  assert.equal(avisos, antes + 1, 'sin cambios no vuelve a avisar');
+  n = 0; idle.refresh();
+  assert.equal(avisos, antes + 2);
+  assert.equal(idle.ambient().unseen, false);
+});
+
+test('sin unseen en las dependencias el ambiente de siempre no cambia de forma', () => {
+  assert.deepEqual(createIdle.ambientOf({ idle: true, profile: 'day', music: null }), { profile: 'day', music: null });
+  assert.deepEqual(createIdle.ambientOf({ idle: true, profile: 'day', music: null, unseen: true }), { profile: 'day', music: null, unseen: true });
+  assert.equal(createIdle.ambientOf({ idle: false, profile: 'day', music: null, unseen: true }), null);
+});
+
+test('la pantalla del reposo recibe unseen por /idle-ws, solo el booleano, y se refresca al cambiar missed', async t => {
+  const http = require('node:http');
+  const { WebSocket } = require(path.join(ROOT, 'node_modules', 'ws'));
+  let n = 0;
+  const { idle } = make(t, { unseen: () => n > 0 });
+  const srv = http.createServer().on('upgrade', (req, socket, head) => idle.upgrade(req, socket, head)).listen(0, '127.0.0.1');
+  await new Promise(r => srv.once('listening', r));
+  const ws = new WebSocket(`ws://127.0.0.1:${srv.address().port}/idle-ws`);
+  t.after(() => { ws.close(); srv.close(); });
+  const got = [];
+  ws.on('message', b => got.push(JSON.parse(String(b))));
+  await new Promise(r => ws.once('open', r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(got[0].unseen, false);
+  n = 2;
+  idle.refresh();
+  t.mock.timers.tick(50);                                  // el empuje espera 40 ms
+  await new Promise(r => setTimeout.original ? r() : setImmediate(r));
+  await new Promise(r => setImmediate(r));
+  assert.equal(got.at(-1).unseen, true, 'refresh empuja la pantalla sin esperar al siguiente sondeo');
+  assert.equal(typeof got.at(-1).unseen, 'boolean');
+  assert.equal(JSON.stringify(got.at(-1)).includes('"text"'), false);
+});
+
+// ───────── la pantalla del reposo (idle.html, idle-app.js, idle.css): el icono de avisos sin ver
+const PUB_IDLE = path.join(ROOT, 'public');
+const idleHtml = fs.readFileSync(path.join(PUB_IDLE, 'idle.html'), 'utf8');
+const idleCss = fs.readFileSync(path.join(PUB_IDLE, 'idle.css'), 'utf8');
+const idleApp = fs.readFileSync(path.join(PUB_IDLE, 'idle-app.js'), 'utf8');
+
+test('idle-app pinta el icono solo con unseen', () => {
+  const m = idleApp.match(/\/\/ @unseen:inicio\n([\s\S]*?)\/\/ @unseen:fin/);
+  assert.ok(m, 'idle-app.js: la función entre // @unseen:inicio y // @unseen:fin');
+  const paintUnseen = new Function(m[1] + '\nreturn paintUnseen;')();
+  const icon = { hidden: true };
+  paintUnseen(icon, true); assert.equal(icon.hidden, false);
+  paintUnseen(icon, false); assert.equal(icon.hidden, true);
+  // de partida oculto y solo con el booleano estricto (nunca un texto ni un número)
+  assert.match(idleHtml, /<svg id="unseen"[^>]*\shidden[\s>]/);
+  assert.match(idleApp, /paintUnseen\(\$\('unseen'\), D\.unseen === true\)/);
+});
+
+test('el icono no lleva texto ni número y tiene aria-label para lectores de pantalla', () => {
+  const svg = idleHtml.match(/<svg id="unseen"[\s\S]*?<\/svg>/)[0];
+  assert.match(svg, /role="img"/);
+  assert.match(svg, /aria-label="[^"]{8,}"/);
+  const inner = svg.replace(/<svg[^>]*>/, '').replace('</svg>', '');
+  assert.equal(inner.replace(/<[^>]*>/g, '').trim(), '', 'ni texto dentro del icono');
+  assert.doesNotMatch(inner, /<text|<tspan|<title/);
+  // el JS tampoco le pone nada escrito: solo su atributo hidden
+  assert.doesNotMatch(idleApp, /unseen['")\]]*\)?\.(textContent|innerHTML|innerText)/);
+});
+
+test('con movimiento reducido (o calma) el icono no anima', () => {
+  const reduce = idleCss.match(/@media \(prefers-reduced-motion:reduce\)\{\.unseen \.ud\{([^}]*)\}\}/);
+  assert.ok(reduce, 'prefers-reduced-motion para .unseen en idle.css');
+  assert.match(reduce[1], /animation:none/);
+  assert.match(idleCss, /\.calm \.unseen \.ud\{animation:none/);
+  // y solo anima la opacidad (nada de transform ni de brillos que muevan la imagen)
+  const kf = idleCss.match(/@keyframes unseenBreath\{([\s\S]*?)\}\}?\n/)[0];
+  assert.doesNotMatch(kf, /transform|filter|scale/);
+});

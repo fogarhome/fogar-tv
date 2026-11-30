@@ -421,3 +421,75 @@ test('mando: agent.js pasa los `form` y `hidden` de talk al control de formato y
   // al capturar, el lostpointercapture de la captura implícita (la frase o la respuesta) sube a la tarjeta: no es soltar
   assert.match(tf, /addEventListener\('lostpointercapture', e => \{ if \(e\.target === card\)/);
 });
+
+// ───────── avisos sin ver en el mando (features/agent.js): el indicador, la lista y «descartar»
+/** DOM mínimo: nodos con lo que usan el indicador y la lista (createElement, append, hidden, textContent, atributos). */
+function fakeMissedDom() {
+  const node = (tag = 'div') => ({ tag, hidden: false, attrs: {}, children: [], className: '', _t: '', listeners: {},
+    set textContent(v) { this._t = String(v); this.children = []; }, get textContent() { return this._t + this.children.map(c => c.textContent).join(''); },
+    setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, append(...c) { this.children.push(...c); },
+    addEventListener(ev, fn) { this.listeners[ev] = fn; } });
+  const els = { '#avI': node('button'), '#avL': node(), '#avSeen': node('button') };
+  els['#avI'].hidden = true;
+  return { els, document: { querySelector: s => els[s] || null, createElement: tag => node(tag) } };
+}
+const withDom = async (dom, fn) => {
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  try { Object.defineProperty(globalThis, 'document', { configurable: true, value: dom.document }); return await fn(); }
+  finally { if (saved) Object.defineProperty(globalThis, 'document', saved); else delete globalThis.document; }
+};
+const agentMod = () => import(pathToFileURL(path.join(PUB, 'mando', 'features', 'agent.js')).href);
+
+test('mando: el indicador de avisos sin ver sale con unseen (y permiso del agente) y se va sin ellos', async () => {
+  const { paintUnseen } = await agentMod();
+  const dom = fakeMissedDom(), b = dom.els['#avI'];
+  await withDom(dom, () => {
+    paintUnseen(true, 'ask'); assert.equal(b.hidden, false);
+    paintUnseen(false, 'ask'); assert.equal(b.hidden, true, 'sin avisos, fuera');
+    paintUnseen(true, 'off'); assert.equal(b.hidden, true, 'sin permiso del agente no se ve (como el resto del agente)');
+    paintUnseen(undefined, 'ask'); assert.equal(b.hidden, true, 'un estado sin unseen (tele vieja) no lo enseña');
+  });
+});
+
+test('mando: la lista de avisos pide missed:list, enseña texto y hora con textContent y «descartar» pide missed:seen y la vacía', async () => {
+  const { loadMissed, discardMissed } = await agentMod();
+  const dom = fakeMissedDom(), calls = [], now = Date.now();
+  const items = [{ text: 'La cena está lista <b>ya</b>', at: now - 5 * 60e3, conversation: 'c1' }, { text: 'Llamó Ana', at: now - 3 * 3600e3, conversation: 'c2' }];
+  await withDom(dom, async () => {
+    await loadMissed(async o => { calls.push(o); return { items }; });
+    assert.deepEqual(calls[0], { t: 'missed', op: 'list' });
+    const rows = dom.els['#avL'].children;
+    assert.equal(rows.length, 2);
+    assert.match(rows[0].textContent, /La cena está lista <b>ya<\/b>/, 'el texto va tal cual, sin interpretarse como HTML');
+    assert.match(rows[0].textContent, /hace 5 min/);
+    assert.match(rows[1].textContent, /hace 3 h/);
+    assert.equal(dom.els['#avSeen'].hidden, false);
+    await discardMissed(async o => { calls.push(o); return { ok: 1 }; });
+    assert.deepEqual(calls[1], { t: 'missed', op: 'seen' });
+    assert.equal(dom.els['#avL'].children.length, 1, 'queda solo el mensaje de que no hay nada');
+    assert.match(dom.els['#avL'].textContent, /Nada pendiente/);
+    assert.equal(dom.els['#avSeen'].hidden, true, 'sin avisos no hay qué descartar');
+    // un error se dice y no se vacía nada
+    await loadMissed(async () => ({ error: 'Sin permiso' }));
+    assert.match(dom.els['#avL'].textContent, /Sin permiso/);
+  });
+});
+
+test('mando: el indicador es un botón con nombre accesible, sin texto ni número, de partida oculto, junto al acceso al agente; la hoja existe y descarta', () => {
+  const html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8');
+  const css = fs.readFileSync(path.join(PUB, 'mando', 'styles', 'mando.css'), 'utf8');
+  const btn = html.match(/<button[^>]*id="avI"[^>]*>[\s\S]*?<\/button>/)[0];
+  assert.match(btn, /type="button"/);
+  assert.match(btn, /\shidden[\s>]/);
+  assert.match(btn, /aria-label="[^"]{8,}"/);
+  assert.match(btn, /data-a="av" data-click/);
+  assert.equal(btn.replace(/<[^>]*>/g, '').trim(), '', 'sin texto ni número, con uno o con varios');
+  assert.match(html, /class="fogarW"[^>]*>\s*<button class="fogar2"[\s\S]*?<\/button>\s*(?:<!--[\s\S]*?-->\s*)?<button[^>]*id="avI"/, 'junto al acceso al agente, no dentro de su botón');
+  assert.match(html, /<div class="sheet" id="avS" role="dialog" aria-label="[^"]+">/);
+  assert.match(html, /id="avSeen"[^>]*>Descartar</);
+  // objetivo táctil de 44 px como mínimo y sin movimiento con movimiento reducido
+  const rule = css.match(/(?:^|})\s*\.avI\{([^}]*)\}/m)[1];
+  assert.match(rule, /width:4[4-9]px|width:5\dpx/);
+  assert.match(rule, /height:4[4-9]px|height:5\dpx/);
+  assert.match(css, /@media \(prefers-reduced-motion:reduce\)\{\.avI \.avD\{animation:none/);
+});

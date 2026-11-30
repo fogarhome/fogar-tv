@@ -495,6 +495,11 @@ function dimCheck() {
   B.classList.toggle('dim', n && mins > 0 && !(D.acts && D.acts.length) && Date.now() - lastEvent > mins * 60e3);
 }
 
+// ── mensaje de Fogar sin ver: un icono en la esquina, solo con `unseen` (el servidor manda el booleano, nunca el texto)
+// @unseen:inicio
+function paintUnseen(icon, on) { icon.hidden = !on; }
+// @unseen:fin
+
 // ── datos del servidor
 const key = d => JSON.stringify([d.music && [d.music.title, d.music.playing], (d.acts || []).map(a => a.updated), d.profile]);
 function onData(m) {
@@ -503,7 +508,7 @@ function onData(m) {
   D = { ...m, cfg: { ...D.cfg, ...(m.cfg || {}) } };
   setTz(D.cfg.tz);
   if (key(D) !== prev) lastEvent = Date.now();
-  profile(); weather(); music(); acts(); suggest();
+  profile(); weather(); music(); acts(); suggest(); paintUnseen($('unseen'), D.unseen === true);
   if (JSON.stringify(D.cfg) !== prevCfg) { setLayout(D.cfg.layout); schedule(); }
   if (!moving) place(scenes()[scene % scenes().length]);
   if (fx && !rcOn && !focusables().includes(fx)) setFx(null);            // lo que tenía el foco se fue (caducó, visitas, noche)
