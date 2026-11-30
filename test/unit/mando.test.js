@@ -475,6 +475,32 @@ test('mando: la lista de avisos pide missed:list, enseña texto y hora con textC
   });
 });
 
+test('mando: si la orden missed falla (rpc rechaza), la lista lo dice en vez de quedarse en «Cargando…» y no lanza (S2)', async () => {
+  const { loadMissed, discardMissed } = await agentMod();
+  const dom = fakeMissedDom();
+  await withDom(dom, async () => {
+    await loadMissed(async () => { throw new Error('socket cerrado'); });
+    assert.match(dom.els['#avL'].textContent, /No he podido cargar los avisos/);
+    assert.doesNotMatch(dom.els['#avL'].textContent, /Cargando/);
+    await discardMissed(async () => { throw new Error('socket cerrado'); });
+    assert.match(dom.els['#avL'].textContent, /No he podido/);
+  });
+});
+
+test('mando: dos loadMissed seguidos: solo pinta el último aunque el primero responda después (S2)', async () => {
+  const { loadMissed } = await agentMod();
+  const dom = fakeMissedDom();
+  await withDom(dom, async () => {
+    let first = () => {};
+    const p1 = loadMissed(() => new Promise(r => { first = r; }));
+    await loadMissed(async () => ({ items: [{ text: 'Nuevo', at: Date.now() }] }));
+    first({ items: [{ text: 'Viejo', at: Date.now() }] });
+    await p1;
+    assert.match(dom.els['#avL'].textContent, /Nuevo/);
+    assert.doesNotMatch(dom.els['#avL'].textContent, /Viejo/);
+  });
+});
+
 test('mando: el indicador es un botón con nombre accesible, sin texto ni número, de partida oculto, junto al acceso al agente; la hoja existe y descarta', () => {
   const html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8');
   const css = fs.readFileSync(path.join(PUB, 'mando', 'styles', 'mando.css'), 'utf8');

@@ -228,10 +228,14 @@ let unseen = false, perm = '';                           // hay avisos sin ver y
  *  @param {boolean | undefined} un @param {string} [p] */
 export function paintUnseen(un, p = perm) { $('#avI').hidden = !(un === true && p !== 'off'); }
 function emptyList(t) { const box = $('#avL'); box.textContent = ''; box.append(el('div', 'spEmpty', t)); $('#avSeen').hidden = true; }
+let listed = 0;                                          // número de la petición de la lista: la respuesta de una ya sustituida no se pinta
 /** La lista de avisos perdidos, del más nuevo al más viejo (como llega); el texto va con textContent. @param {typeof rpc} [call] */
 export async function loadMissed(call = rpc) {
+  const me = ++listed;
   emptyList('Cargando…');
-  const r = await call({ t: 'missed', op: 'list' });
+  /** @type {any} */ let r = null;
+  try { r = await call({ t: 'missed', op: 'list' }); } catch { r = null; }
+  if (me !== listed) return;
   if (!r || r.error) return emptyList((r && r.error) || 'No he podido cargar los avisos');
   const items = Array.isArray(r.items) ? r.items : [];
   if (!items.length) return emptyList('Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.');
@@ -245,7 +249,9 @@ export async function loadMissed(call = rpc) {
 }
 /** «Descartar»: los marca vistos (el servidor avisa a todos los mandos y a la tele) y vacía la lista. @param {typeof rpc} [call] */
 export async function discardMissed(call = rpc) {
-  const r = await call({ t: 'missed', op: 'seen' });
+  listed++;                                              // una lista que aún venga ya no se pinta encima
+  /** @type {any} */ let r = null;
+  try { r = await call({ t: 'missed', op: 'seen' }); } catch { return emptyList('No he podido descartar los avisos'); }
   if (r && r.error) return emptyList(r.error);
   emptyList('Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.');
 }
