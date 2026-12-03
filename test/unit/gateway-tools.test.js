@@ -6,6 +6,12 @@ const assert = require('node:assert/strict');
 const path = require('node:path');
 
 const { createGatewayTools } = require(path.join(__dirname, '..', '..', 'remote', 'src', 'gateway', 'tools'));
+const createControl = require(path.join(__dirname, '..', '..', 'remote', 'src', 'features', 'control'));
+
+// la normalización de verdad de tv_open (control.normUrl), con la tele en 127.0.0.1:8787 y el mando en tele.example.org
+const SELF = 'http://127.0.0.1:8787', PUBLIC = 'https://tele.example.org';
+const { normUrl } = createControl({ cdp: { call() {} }, state: {}, broadcast() {}, key() {}, audio: /** @type {any} */ ({}),
+  cfg: { HOME_URL: SELF + '/idle.html', SELF }, leaveStage() {} });
 
 // los 27 nombres de la familia `tv` del plugin Fogar (fogar-openclaw, src/families.ts)
 const TV = ['tv_state', 'tv_open', 'tv_open_app', 'tv_netflix', 'tv_youtube', 'tv_nav', 'tv_media', 'tv_volume', 'tv_power', 'tv_source',
@@ -22,7 +28,7 @@ function rig({ cmd, profiles = () => [{ id: 'netflix:gc', label: 'Netflix · Car
     state: async () => ({ title: 'x' }), events: async since => ({ since }),
   };
   const log = { info: (...a) => logs.push(a.join(' ')), warn: (...a) => logs.push(a.join(' ')) };
-  const tools = createGatewayTools({ io, profiles, log });
+  const tools = createGatewayTools({ io, profiles, log, normUrl, self: [SELF, PUBLIC] });
   const post = async (id, body) => { posted.push([id, body]); return 204; };
   const call = (tool, args, audience = { kind: 'household' }) => tools.dispatch({ type: 'tool_call', callId: 'c1', tool, args, audience }, post);
   return { tools, sent, posted, logs, call, last: () => posted[posted.length - 1] };
@@ -122,6 +128,32 @@ test('play without profile uses default; con perfil nombrado, ese (no es persona
   assert.deepEqual(r.sent[0], { t: 'netflix', op: 'play', title: 'Suits', query: 'Suits', id: undefined, profile: undefined });
   await r.call('tv_netflix', { action: 'open', profile: 'Carmen' });
   assert.equal(r.sent[1].profile, 'Carmen');
+});
+
+test('tv_open por el gateway: solo webs públicas; nada de la red de casa, la propia tele ni otros esquemas', async () => {
+  const r = rig();
+  const ok = ['https://www.rtve.es/play/', 'elpais.com', 'recetas de lentejas', 'http://8.8.8.8/', 'https://[2606:4700::1111]/'];
+  for (const url of ok) {
+    await r.call('tv_open', { url });
+    assert.deepEqual(r.last(), ['c1', { ok: true, result: { ok: 1 } }], url);
+  }
+  assert.deepEqual(r.sent.map(m => m.url), ['https://www.rtve.es/play/', 'https://elpais.com', 'https://www.google.com/search?q=recetas%20de%20lentejas',
+    'http://8.8.8.8/', 'https://[2606:4700::1111]/'], 'se abre la URL ya comprobada');
+  r.sent.length = 0;
+  const no = ['http://localhost:8787/', 'localhost:3000', 'http://127.0.0.1:8787/api/state', '127.1.2.3', 'http://2130706433/', 'http://0x7f.0.0.1/',
+    'http://10.0.0.1/', 'http://172.16.4.4/', 'http://192.168.1.1/admin', 'http://169.254.169.254/latest/', 'http://100.100.100.100/', 'http://0.0.0.0/',
+    'http://[::1]/', 'http://[fe80::1]/', 'http://[fd00::1]/', 'http://[::ffff:127.0.0.1]/', 'http://[::ffff:192.168.1.1]/',
+    'http://router/', 'http://tele.local/', 'https://foo.localhost/', 'http://nas.lan/', 'http://x.home.arpa/', 'http://x.internal/',
+    'https://tele.example.org/#admin=1', 'https://TELE.example.org./', 'https://user@192.168.1.1/'];
+  for (const url of no) {
+    await r.call('tv_open', { url });
+    assert.deepEqual(r.last(), ['c1', { ok: false, error: 'not_allowed' }], url);
+  }
+  for (const url of ['file:///etc/passwd', 'javascript:alert(1)', 'chrome://settings']) {
+    await r.call('tv_open', { url });
+    assert.deepEqual(r.last(), ['c1', { ok: false, error: 'invalid_args' }], url);
+  }
+  assert.deepEqual(r.sent, [], 'nada llega a la tele');
 });
 
 test('handler throw → internal_error, sin argumentos ni mensaje en el log', async () => {

@@ -3,8 +3,10 @@
 // Las herramientas `tv_*` que la tele ofrece al agente por el Fogar Gateway (#480; docs del gateway: client-protocol.md §19).
 // buildCatalog(): el cuerpo de PUT /tools/catalog (familia `tv`, esquemas JSON Schema 2020-12 sacados de zod, perfiles).
 // dispatch(ev, post): atiende un `tool_call` en proceso (las mismas órdenes que el mando, con los permisos de un miembro de
-// la casa, no los de admin del MCP: ver GATEWAY_DEV en src/auth/permissions.js; nunca por la API HTTP :8787) y contesta con post(call_id, {ok: true, result} | {ok: false, error: código}).
+// la casa, no los de admin del MCP: ver GATEWAY_DEV en src/auth/permissions.js; nunca por la API HTTP :8787) y contesta con
+// post(call_id, {ok: true, result} | {ok: false, error: código}).
 // Los argumentos y los resultados no van nunca al log: solo el nombre de la herramienta y códigos.
+const net = require('node:net');
 const { z } = require('zod/v4');
 const { defineTools } = require('../tools/definitions');
 
@@ -15,21 +17,48 @@ const MAX_PROFILES = 32;
 
 /** @param {any} d */
 const slidesWithHtml = d => !!d && Array.isArray(d.slides) && d.slides.some((/** @type {any} */ s) => s && typeof s === 'object' && 'html' in s);
-// Lo que el agente puede pedir por el gateway es más estrecho que por el MCP (que es del dueño): cada regla mira los
-// argumentos ya validados y devuelve un código de error, o nada para seguir
-/** @type {Record<string, (a: any) => string | undefined>} */
-const RULES = {
-  // las diapositivas con `html` lo meten tal cual en la página (innerHTML): por el gateway, solo texto e imágenes
-  tv_present: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
-  tv_update: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
-};
+
+// la red de casa, la propia máquina y lo que no es una dirección pública (v4; las v4 dentro de una v6 ::ffff:x también cuentan)
+const PRIVATE = new net.BlockList();
+for (const [a, n] of /** @type {[string, number][]} */ ([['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
+  ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]])) PRIVATE.addSubnet(a, n, 'ipv4');
+for (const [a, n] of /** @type {[string, number][]} */ ([['::', 128], ['::1', 128], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8]])) PRIVATE.addSubnet(a, n, 'ipv6');
+const LOCAL_NAME = /(^|\.)(localhost|local|lan|internal|home\.arpa)$/;
+/** El nombre (ya normalizado por URL) es de fuera de casa. @param {string} host */
+function publicHost(host) {
+  const ip = host.replace(/^\[|\]$/g, ''), v = net.isIP(ip);
+  if (v) return !PRIVATE.check(ip, v === 6 ? 'ipv6' : 'ipv4');
+  // shortcut: solo por el nombre; uno público que resuelva a una IP de casa (o una redirección) pasa. Mirar el DNS si hace falta
+  return host.includes('.') && !LOCAL_NAME.test(host);
+}
 
 /**
  * @param {{ io: { cmd: (m: any) => Promise<any>, state: () => Promise<any>, events: (since: number) => Promise<any> },
- *   profiles?: () => { id: string, label: string }[], log: { info: Function, warn: Function } }} o
+ *   profiles?: () => { id: string, label: string }[], log: { info: Function, warn: Function },
+ *   normUrl: (s: string) => string | null, self?: string[] }} o
  *   profiles: los perfiles personales de la tele (Netflix), `id` estable
+ *   normUrl: lo que hará tv_open con el texto (control.normUrl); self: las direcciones de esta tele (SELF, la del mando)
  */
-function createGatewayTools({ io, profiles = () => [], log }) {
+function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [] }) {
+  const selfHosts = new Set(self.map(u => { try { return new URL(u).hostname.replace(/\.$/, ''); } catch { return ''; } }).filter(Boolean));
+  // Lo que el agente puede pedir por el gateway es más estrecho que por el MCP (que es del dueño): cada regla mira los
+  // argumentos ya validados (y puede cambiarlos) y devuelve un código de error, o nada para seguir
+  /** @type {Record<string, (a: any) => string | undefined>} */
+  const RULES = {
+    // solo webs públicas: ni la red de casa (router, NAS, Home Assistant) ni esta tele (su API, el mando)
+    tv_open: a => {
+      const u = normUrl(a.url);
+      if (!u || !/^https?:\/\//i.test(u)) return 'invalid_args';
+      let host;
+      try { host = new URL(u).hostname.toLowerCase().replace(/\.$/, ''); } catch { return 'invalid_args'; }
+      if (selfHosts.has(host) || !publicHost(host)) return 'not_allowed';
+      a.url = u;   // se abre justo lo comprobado
+    },
+    // las diapositivas con `html` lo meten tal cual en la página (innerHTML): por el gateway, solo texto e imágenes
+    tv_present: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
+    tv_update: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
+  };
+
   const defs = defineTools(z).map(d => ({ ...d, schema: z.object(d.shape) }));
   const byName = new Map(defs.map(d => [d.name, d]));
   // los esquemas no cambian: se sacan una vez (sin `$schema`: el gateway ya los lee como 2020-12)

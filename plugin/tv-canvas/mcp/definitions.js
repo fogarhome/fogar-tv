@@ -30,7 +30,7 @@ function defineTools(z) {
     },
     {
       name: 'tv_open',
-      description: 'Open a URL on the TV. Bare text is turned into a Google search. Only http/https. For Netflix use tv_netflix; to put a YouTube video on, tv_youtube.',
+      description: 'Open a URL on the TV. Bare text is turned into a Google search. Only http/https (through Fogar, only public websites: not the home network nor this TV). For Netflix use tv_netflix; to put a YouTube video on, tv_youtube.',
       shape: { url: z.string().describe('Full URL, a domain, or search text'), layout },
       run: ({ url, layout }, io) => io.cmd({ t: 'nav', url, ...(layout ? { layout } : {}) }), text: () => 'Opened',
     },

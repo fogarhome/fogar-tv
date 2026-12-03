@@ -221,7 +221,7 @@ const idle = createIdle({
 // Herramientas para el agente (#480): la tele declara sus tv_* al gateway al abrir /events y atiende cada llamada en proceso,
 // con las mismas órdenes que el MCP pero los permisos de un miembro de la casa (GATEWAY_DEV; decisión de Sito: no el token
 // maestro) y lo mismo que da su API (/api/state, /api/events). quiet: sus argumentos no van al registro (TV_DEBUG)
-const gwTools = createGatewayTools({ log,
+const gwTools = createGatewayTools({ log, normUrl: control.normUrl, self: [SELF, CFG.PUBLIC_URL],
   io: { cmd: m => run(m, null, { dev: GATEWAY_DEV, quiet: true }), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
     events: async since => ({ last: stage.lastEvent(), events: stage.events.filter(e => e.n > since), stage: stage.stage.kind, data: stage.stage.data }) },
   profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
