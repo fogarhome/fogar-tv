@@ -13,6 +13,17 @@ const CODE = /^[a-z_]{1,64}$/;                 // lo que el gateway acepta como 
 const PROFILE_ID = /^[a-z0-9:_-]{1,64}$/;
 const MAX_PROFILES = 32;
 
+/** @param {any} d */
+const slidesWithHtml = d => !!d && Array.isArray(d.slides) && d.slides.some((/** @type {any} */ s) => s && typeof s === 'object' && 'html' in s);
+// Lo que el agente puede pedir por el gateway es más estrecho que por el MCP (que es del dueño): cada regla mira los
+// argumentos ya validados y devuelve un código de error, o nada para seguir
+/** @type {Record<string, (a: any) => string | undefined>} */
+const RULES = {
+  // las diapositivas con `html` lo meten tal cual en la página (innerHTML): por el gateway, solo texto e imágenes
+  tv_present: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
+  tv_update: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
+};
+
 /**
  * @param {{ io: { cmd: (m: any) => Promise<any>, state: () => Promise<any>, events: (since: number) => Promise<any> },
  *   profiles?: () => { id: string, label: string }[], log: { info: Function, warn: Function } }} o
@@ -45,7 +56,9 @@ function createGatewayTools({ io, profiles = () => [], log }) {
     else if (d.confirm) res = { ok: false, error: 'not_allowed' };   // el gateway nunca las manda; si llegase una, tampoco aquí
     else {
       const p = d.schema.safeParse(ev.args ?? {});
+      const no = p.success && RULES[d.name] ? RULES[d.name](p.data) : undefined;
       if (!p.success) res = { ok: false, error: 'invalid_args' };
+      else if (no) res = { ok: false, error: no };
       else {
         // sin público (no debería pasar) cuenta como del hogar: lo personal da personal_data
         const audience = ev.audience && typeof ev.audience === 'object' ? ev.audience : { kind: 'household' };

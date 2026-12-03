@@ -174,15 +174,16 @@ function defineTools(z) {
       description: 'Show a built-in animated template on the TV. kinds and data:\n' +
         '- tasks: {title, subtitle?, kicker?, items:[{id, text, done?, tag?, due?}]} — checklist with progress bar; items can be ticked on the TV.\n' +
         '- reminder: {title, text?, time?, icon?(emoji), kicker?} — big centered card. Use seconds to auto-dismiss.\n' +
-        '- slides: {title?, autoplay?(seconds), index?, slides:[{kicker?, title?, subtitle?, bullets?:[], big?(huge number/text), image?(url), html?}]}\n' +
+        '- slides: {title?, autoplay?(seconds), index?, slides:[{kicker?, title?, subtitle?, bullets?:[], big?(huge number/text), image?(url), html?(not through Fogar)}]}\n' +
         'The previous page is restored when it closes. Update live with tv_update.',
       shape: { kind: z.enum(['tasks', 'reminder', 'slides']), data: any(), seconds: z.number().optional().describe('Auto-close after N seconds') },
       run: ({ kind, data, seconds }, io) => io.cmd({ t: 'present', kind, data, seconds }), text: (j, a) => 'Shown ' + a.kind,
     },
     {
-      name: 'tv_show_html',
+      // HTML y scripts del agente en la tele: el gateway no se la ofrece (confirm); por el MCP, sí
+      name: 'tv_show_html', confirm: true,
       description: 'Show your own full-screen HTML page on the TV (rich presentations, animations, dashboards, games). Viewport ≈ 1280x720 CSS px, dark TV, read from the sofa: big type, high contrast, no tiny UI. ' +
-        'Self-contained; https images/fonts/scripts are allowed, calls to other services are not. A global `tv` object is available: tv.onData(fn) receives live data (initial `data` and every tv_update), tv.emit(name, obj) sends events back (read with tv_events), tv.close() returns to the previous page.',
+        'Self-contained; https images/fonts/scripts are allowed; fetch/XHR only reach the TV itself, but images and scripts load from any server, so never put private data in it. A global `tv` object is available: tv.onData(fn) receives live data (initial `data` and every tv_update), tv.emit(name, obj) sends events back (read with tv_events), tv.close() returns to the previous page.',
       shape: { html: z.string().max(1_000_000), data: any().optional().describe('Initial data for tv.onData'), seconds: z.number().optional() },
       run: ({ html, data, seconds }, io) => io.cmd({ t: 'show', html, data, seconds }), text: () => 'Shown',
     },

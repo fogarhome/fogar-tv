@@ -49,7 +49,19 @@ test('catalog has 27 tv_* tools and netflix profiles, dentro de los límites del
 
 test('salen con confirm (el gateway nunca se las ofrece al agente) las que un miembro no puede usar; las demás, no', () => {
   const c = rig().tools.buildCatalog();
-  assert.deepEqual(c.tools.filter(t => t.confirm).map(t => t.name).sort(), ['tv_admin_link', 'tv_screenshot']);
+  assert.deepEqual(c.tools.filter(t => t.confirm).map(t => t.name).sort(), ['tv_admin_link', 'tv_screenshot', 'tv_show_html']);
+});
+
+test('tv_present / tv_update por el gateway: slides con `html` → invalid_args; texto e imágenes, sí', async () => {
+  const r = rig();
+  await r.call('tv_present', { kind: 'slides', data: { slides: [{ title: 'Hola' }, { html: '<img src=x onerror=fetch(1)>' }] } });
+  assert.deepEqual(r.last(), ['c1', { ok: false, error: 'invalid_args' }]);
+  await r.call('tv_update', { data: { slides: [{ html: '<b>x</b>' }] } });
+  assert.deepEqual(r.last(), ['c1', { ok: false, error: 'invalid_args' }]);
+  assert.deepEqual(r.sent, []);
+  await r.call('tv_present', { kind: 'slides', data: { slides: [{ title: 'Hola', image: 'https://example.com/a.jpg', bullets: ['uno'] }] } });
+  await r.call('tv_update', { data: { index: 1 } });
+  assert.deepEqual(r.sent.map(m => m.t), ['present', 'stage']);
 });
 
 test('tv_screenshot por el gateway: not_allowed, sin pedir la captura', async () => {
