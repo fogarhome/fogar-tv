@@ -49,7 +49,7 @@ function rig({ active = false, tabGuid = null, alive = false, read, last = null,
     play: async m => { seen.push(m); return { ok: 1, title: m.title, id: m.id || 'buscado', playing: true }; },
     last: () => last,
   };
-  const cdp = { ready: true, bgTab: async () => { seen.push('bgTab'); return { close: async () => seen.push('close') }; } };
+  const cdp = { ready: true, bgTab: async () => { seen.push('bgTab'); return { go: async u => seen.push('go:' + u), close: async () => seen.push('close') }; } };
   const store = memStore();
   const changed = [];
   const w = W.createWatch({ cdp, netflix, store, self: 'http://127.0.0.1:8787', onChange: () => changed.push(1), ...(now ? { now } : {}), read: read || (async (tab, o) => { seen.push('read:' + o.guid + ':' + o.canSwitch); return { profile: 'GA', items: ITEMS, history: HISTORY, warn: [] }; }) });
@@ -87,6 +87,21 @@ test('por el gateway (pid): lo personal es del perfil de quien pregunta, nunca e
   assert.deepEqual(await w.ops.watching({ pid: 'netflix:zz' }), { error: 'unknown_profile' });
   // sin pid (el mando, el MCP): lo de siempre, el de por defecto
   assert.equal((await w.ops.watching({})).profile, 'Alfonso');
+});
+
+test('por el gateway (pid): dos preguntas a la vez leen una sola vez, la cookie vuelve al perfil por defecto y play_last olvida lo leído', async () => {
+  const reads = [];
+  const { w, seen } = rig({ read: async (tab, o) => { reads.push(o.guid); await new Promise(r => setTimeout(r, 20)); return { profile: o.guid, items: ITEMS, history: HISTORY, warn: [] }; } });
+  await w.refresh();
+  reads.length = 0; seen.length = 0;
+  await Promise.all([w.ops.watching({ pid: 'netflix:gc' }), w.ops.history({ pid: 'netflix:gc' })]);
+  assert.deepEqual(reads, ['GC'], 'una sola lectura de su perfil');
+  // tras leerlo con la cookie en su perfil, se deja otra vez en el de por defecto antes de cerrar la pestaña
+  assert.deepEqual(seen.filter(s => s !== 'bgTab'), ['go:https://www.netflix.com/SwitchProfile?tkn=GA', 'close']);
+  // ponerlo cambia lo que tiene a medias: la próxima pregunta lo vuelve a leer
+  await w.ops.play_last({ pid: 'netflix:gc' });
+  await w.ops.watching({ pid: 'netflix:gc' });
+  assert.deepEqual(reads, ['GC', 'GC']);
 });
 
 test('por el gateway (pid): con Netflix delante no se cambia de perfil para leer el de otra persona', async () => {

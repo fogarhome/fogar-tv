@@ -335,19 +335,25 @@ function createWatch({ cdp, netflix, store, log = () => {}, onChange = () => {},
    */
   async function forProfile(name, guid) {
     if (data.profile && norm(data.profile) === norm(name)) return data;
-    const o = others.get(name);
-    if (o && now() - o.at < OTHER_FRESH_MS) return o;
-    return exclusive(async () => {
+    const fresh = () => { const o = others.get(name); return o && now() - o.at < OTHER_FRESH_MS ? o : null; };
+    return fresh() || exclusive(async () => {
+      const o = fresh();   // otra pregunta por este perfil pudo leerlo mientras se esperaba el turno
+      if (o) return o;
       if (!cdp.ready) return { error: 'la tele no está conectada' };
       if (netflix.isActive()) return { error: 'Netflix está delante: ahora no puedo mirar otro perfil' };
       const w = await netflix.profileInfo();
+      const canSwitch = !w.alive || w.tabGuid === guid;
       const tab = await cdp.bgTab();
       try {
-        const r = await read(tab, { name, guid, learn: netflix.learn, canSwitch: !w.alive || w.tabGuid === guid });
+        const r = await read(tab, { name, guid, learn: netflix.learn, canSwitch });
         const d = { at: now(), profile: name, items: r.items, history: r.history };
         others.set(name, d);
         return d;
-      } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; } finally { await tab.close(); }
+      } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; } finally {
+        // la cookie de perfil es de todo Chrome: se deja en el de por defecto, el que espera lo demás (Netflix, el reposo)
+        if (canSwitch && w.guid && w.guid !== guid) await tab.go(ORIGIN + '/SwitchProfile?tkn=' + w.guid).catch(() => {});
+        await tab.close();
+      }
     });
   }
   /** Lo personal de una orden: sin `pid` (mando, MCP), lo de siempre; con `pid` (el perfil enlazado de quien pregunta), el suyo.
@@ -459,7 +465,8 @@ function createWatch({ cdp, netflix, store, log = () => {}, onChange = () => {},
   /** órdenes para `netflix` (src/features/netflix.js: extend) */
   const ops = {
     watching: m => personal(m, d => watching(m && m.title, d)), history: m => personal(m, d => history(d)), last: m => personal(m, d => last(d)),
-    play_last: m => personal(m, (d, name) => playLast(d, name)), refresh: () => refresh('a petición'),
+    // lo que tiene a medias cambia al ponerlo: la próxima pregunta lo vuelve a leer
+    play_last: m => personal(m, async (d, name) => { const r = await playLast(d, name); if (name) others.delete(name); return r; }), refresh: () => refresh('a petición'),
   };
 
   return { refresh, soon, start, forIdleLast, watching, history, last, playLast, serveImg, routes, ops, find, named, media, data: () => data };
