@@ -59,6 +59,8 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [] }
     // Spotify es una sola cuenta, la del titular: su biblioteca no es de quien pregunta (ni con audiencia persona)
     tv_spotify: a => (a.action === 'like' ? 'not_allowed'
       : ['recent', 'playlists'].includes(a.action) || (a.action === 'uri' && /^(liked$|spotify:collection|spotify:user:)/.test(a.uri || '')) ? 'personal_data' : undefined),
+    // los ajustes de la tele (privacidad, horarios, registro de uso) son del admin; el agente solo la abre o los lee
+    tv_idle: a => (a.op === 'set' ? 'not_allowed' : undefined),
     // las diapositivas con `html` lo meten tal cual en la página (innerHTML): por el gateway, solo texto e imágenes
     tv_present: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
     tv_update: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),

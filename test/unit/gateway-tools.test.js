@@ -184,6 +184,16 @@ test('tv_spotify por el gateway: la cuenta es del titular; su biblioteca no sale
   assert.deepEqual(r.last(), ['c1', { ok: true, result: { ok: 1 } }]);
 });
 
+test('tv_idle por el gateway: show y get, sí; set (ajustes de la tele, solo del admin) → not_allowed', async () => {
+  const r = rig();
+  await r.call('tv_idle', { op: 'set', cfg: { privacy: { on: false } } });
+  assert.deepEqual(r.last(), ['c1', { ok: false, error: 'not_allowed' }]);
+  assert.deepEqual(r.sent, []);
+  await r.call('tv_idle', { op: 'show' });
+  await r.call('tv_idle', { op: 'get' });
+  assert.deepEqual(r.sent.map(m => m.op), ['show', 'get']);
+});
+
 test('handler throw → internal_error, sin argumentos ni mensaje en el log', async () => {
   const r = rig({ cmd: async () => { throw new Error('secreto: texto del usuario'); } });
   await r.call('tv_type', { text: 'contraseña123' });

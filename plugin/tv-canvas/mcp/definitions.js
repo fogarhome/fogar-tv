@@ -223,7 +223,7 @@ function defineTools(z) {
     {
       name: 'tv_idle',
       description: 'The TV idle screen (animated background by time of day or by the colours of the song playing, big clock, local weather if a location is set, now playing). ' +
-        'op=show opens it now; op=get returns its settings and current profile; op=set changes settings: mode (auto|day|evening|night|cinema), ' +
+        'op=show opens it now; op=get returns its settings and current profile; op=set (not through Fogar) changes settings: mode (auto|day|evening|night|cinema), ' +
         'bed/wake ("HH:MM", fixed sleep schedule), perDay + week {mon:{bed,wake},…} for a per-weekday schedule, idleMin (minutes without use before it opens itself, 0 = never), ' +
         'dimMin (at night, minutes until only a faint clock remains), music (show Spotify), city/lat/lon/tz (weather location; lat/lon null = no weather), ' +
         'layout (rotar|margen|zonas|apilada: how clock, weather and music are arranged; rotar cycles them), rearrangeMin (minutes between rearrangements, 0 = never), calm (reduced motion), ' +
