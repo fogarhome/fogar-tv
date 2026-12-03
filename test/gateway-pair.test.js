@@ -139,26 +139,34 @@ test('probe prueba https antes que http en un host que no es loopback y da wss',
   assert.equal(h.ws, 'ws://green-house:8004/ws/stream');
 });
 
-test('probe de un nombre sin esquema ni puerto sigue el orden del contrato (443, 8443, 8004 https, 8004 http)', async () => {
+test('probe de un nombre sin esquema ni puerto sigue el orden del contrato (5.2.1: 8444…18443; 5.2.0: 443, 8443; 5.1: 8004 https y http)', async () => {
   const wk = '/.well-known/fogar-gateway';
-  const all = ['https://x.ts.net' + wk, 'https://x.ts.net:8443' + wk, 'https://x.ts.net:8004' + wk, 'http://x.ts.net:8004' + wk];
+  const all = ['8444', '8445', '9443', '10443', '18443'].map(p => `https://x.ts.net:${p}${wk}`)
+    .concat(['https://x.ts.net' + wk, 'https://x.ts.net:8443' + wk, 'https://x.ts.net:8004' + wk, 'http://x.ts.net:8004' + wk]);
   const urls = [];
   const fetchImpl = ok => async u => { urls.push(u); return ok(String(u)) ? wellKnown() : { ok: false }; };
   const g = await discover.probe('x.ts.net', { fetchImpl: fetchImpl(() => true) });
   assert.deepEqual(urls, [all[0]]);
-  assert.deepEqual([g.http, g.ws], ['https://x.ts.net', 'wss://x.ts.net/ws/stream']);
+  assert.deepEqual([g.http, g.ws], ['https://x.ts.net:8444', 'wss://x.ts.net:8444/ws/stream']);
   urls.length = 0;
-  assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.includes(':8443')) })).http, 'https://x.ts.net:8443');
+  assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.includes(':8445')) })).http, 'https://x.ts.net:8445');
   assert.deepEqual(urls, all.slice(0, 2));
   urls.length = 0;
+  assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u === 'https://x.ts.net' + wk) })).http, 'https://x.ts.net');
+  assert.deepEqual(urls, all.slice(0, 6));
+  urls.length = 0;
+  assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.includes(':8443')) })).http, 'https://x.ts.net:8443');
+  assert.deepEqual(urls, all.slice(0, 7));
+  urls.length = 0;
   assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.includes(':8004')) })).http, 'https://x.ts.net:8004');
-  assert.deepEqual(urls, all.slice(0, 3));
+  assert.deepEqual(urls, all.slice(0, 8));
   urls.length = 0;
   assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.startsWith('http:')) })).http, 'http://x.ts.net:8004');
   assert.deepEqual(urls, all);
   urls.length = 0; // el puerto configurado (TV_GATEWAY_PORT) sustituye al 8004
   await discover.probe('x.ts.net', { port: 9000, fetchImpl: fetchImpl(() => false) });
-  assert.deepEqual(urls.map(u => u.replace(wk, '')), ['https://x.ts.net', 'https://x.ts.net:8443', 'https://x.ts.net:9000', 'http://x.ts.net:9000']);
+  assert.deepEqual(urls.map(u => u.replace(wk, '')), ['8444', '8445', '9443', '10443', '18443'].map(p => `https://x.ts.net:${p}`)
+    .concat(['https://x.ts.net', 'https://x.ts.net:8443', 'https://x.ts.net:9000', 'http://x.ts.net:9000']));
 });
 
 test('probe de una IP sin esquema ni puerto prueba https:8004 y http:8004, como antes', async () => {
