@@ -43,7 +43,10 @@ test('endpoints: lo que escribe una persona → http y ws con el puerto 8004 por
   assert.deepEqual(discover.endpoints('green-house'), { http: 'http://green-house:8004', ws: 'ws://green-house:8004/ws/stream', host: 'green-house' });
   assert.equal(discover.endpoints('green-house:9000').ws, 'ws://green-house:9000/ws/stream');
   assert.equal(discover.endpoints('ws://gh:8004/ws/stream').http, 'http://gh:8004');
-  assert.equal(discover.endpoints('https://fogar.example').ws, 'wss://fogar.example:8004/ws/stream');
+  assert.equal(discover.endpoints('https://fogar.example:8443').ws, 'wss://fogar.example:8443/ws/stream');
+  assert.equal(discover.endpoints('https://fogar.example:8004').http, 'https://fogar.example:8004');
+  assert.deepEqual(discover.endpoints('https://fogar.example'), { http: 'https://fogar.example', ws: 'wss://fogar.example/ws/stream', host: 'fogar.example' });
+  assert.equal(discover.endpoints('wss://fogar.example:443/ws/stream').http, 'https://fogar.example', ':443 explícito = sin puerto');
   assert.equal(discover.endpoints(''), null);
   assert.equal(discover.endpoints('ftp://x'), null);
 });
@@ -125,15 +128,43 @@ const wellKnown = () => ({ ok: true, json: async () => ({ service: 'fogar-gatewa
 test('probe prueba https antes que http en un host que no es loopback y da wss', async () => {
   const urls = [];
   const fetchImpl = async u => { urls.push(u); return String(u).startsWith('https:') ? wellKnown() : { ok: false }; };
-  const g = await discover.probe('green-house', { fetchImpl });
+  const g = await discover.probe('green-house:8004', { fetchImpl });
   assert.deepEqual(urls, ['https://green-house:8004/.well-known/fogar-gateway']);
   assert.equal(g.http, 'https://green-house:8004');
   assert.equal(g.ws, 'wss://green-house:8004/ws/stream');
   urls.length = 0;
   const onlyHttp = async u => { urls.push(u); if (String(u).startsWith('https:')) throw new Error('tls'); return wellKnown(); };
-  const h = await discover.probe('green-house', { fetchImpl: onlyHttp });
+  const h = await discover.probe('green-house:8004', { fetchImpl: onlyHttp });
   assert.deepEqual(urls, ['https://green-house:8004/.well-known/fogar-gateway', 'http://green-house:8004/.well-known/fogar-gateway']);
   assert.equal(h.ws, 'ws://green-house:8004/ws/stream');
+});
+
+test('probe de un nombre sin esquema ni puerto sigue el orden del contrato (443, 8443, 8004 https, 8004 http)', async () => {
+  const wk = '/.well-known/fogar-gateway';
+  const all = ['https://x.ts.net' + wk, 'https://x.ts.net:8443' + wk, 'https://x.ts.net:8004' + wk, 'http://x.ts.net:8004' + wk];
+  const urls = [];
+  const fetchImpl = ok => async u => { urls.push(u); return ok(String(u)) ? wellKnown() : { ok: false }; };
+  const g = await discover.probe('x.ts.net', { fetchImpl: fetchImpl(() => true) });
+  assert.deepEqual(urls, [all[0]]);
+  assert.deepEqual([g.http, g.ws], ['https://x.ts.net', 'wss://x.ts.net/ws/stream']);
+  urls.length = 0;
+  assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.includes(':8443')) })).http, 'https://x.ts.net:8443');
+  assert.deepEqual(urls, all.slice(0, 2));
+  urls.length = 0;
+  assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.includes(':8004')) })).http, 'https://x.ts.net:8004');
+  assert.deepEqual(urls, all.slice(0, 3));
+  urls.length = 0;
+  assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.startsWith('http:')) })).http, 'http://x.ts.net:8004');
+  assert.deepEqual(urls, all);
+  urls.length = 0; // el puerto configurado (TV_GATEWAY_PORT) sustituye al 8004
+  await discover.probe('x.ts.net', { port: 9000, fetchImpl: fetchImpl(() => false) });
+  assert.deepEqual(urls.map(u => u.replace(wk, '')), ['https://x.ts.net', 'https://x.ts.net:8443', 'https://x.ts.net:9000', 'http://x.ts.net:9000']);
+});
+
+test('probe de una IP sin esquema ni puerto prueba https:8004 y http:8004, como antes', async () => {
+  const urls = [];
+  await discover.probe('100.64.0.7', { fetchImpl: async u => { urls.push(u); return { ok: false }; } });
+  assert.deepEqual(urls, ['https://100.64.0.7:8004/.well-known/fogar-gateway', 'http://100.64.0.7:8004/.well-known/fogar-gateway']);
 });
 
 test('probe en 127.0.0.1 y localhost solo prueba http', async () => {
