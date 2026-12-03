@@ -62,9 +62,15 @@ test('CONTENT_HOSTS por sufijo con límite de etiqueta (y de segmento en las que
   assert.ok(!isContent('http://netflix.localhost:9/browse'));
 });
 
-test('CONTENT_HOSTS: están todas las apps que abre tv_open_app', () => {
-  const mcp = fs.readFileSync(path.join(__dirname, '..', '..', 'mcp', 'server.js'), 'utf8');
-  const urls = [...mcp.matchAll(/'(https:\/\/[^'?$]+)/g)].map(m => m[1]);
+// las herramientas tv_* (las del MCP y las que la tele ofrece al gateway)
+const DEFS = path.join(REMOTE, 'src', 'tools', 'definitions.js');
+const tool = name => require(DEFS).defineTools(require(path.join(REMOTE, 'node_modules', 'zod', 'v4')).z).find(d => d.name === name);
+/** Lo que manda a la orden una herramienta. */
+async function sent(name, args) { const got = []; await tool(name).run(args, { cmd: async m => { got.push(m); return {}; } }); return got; }
+
+test('CONTENT_HOSTS: están todas las apps que abre tv_open_app', async () => {
+  const urls = [];
+  for (const app of ['youtube', 'netflix', 'spotify']) for (const query of [undefined, 'x']) urls.push(...(await sent('tv_open_app', { app, query })).map(m => m.url));
   assert.ok(urls.length >= 3);
   for (const u of urls) assert.ok(isContent(u), `tv_open_app abre ${u}, que no está en CONTENT_HOSTS`);
 });
@@ -80,14 +86,15 @@ test('contentKey: reposo, escenario, app (por su entrada: un salto de host dentr
   assert.equal(contentKey({ url: 'x' }), '');
 });
 
-test('layout de Fogar: tv_open / tv_open_app del MCP lo aceptan (mismos valores que FORMS) y lo pasan a la orden nav', () => {
-  const mcp = fs.readFileSync(path.join(__dirname, '..', '..', 'mcp', 'server.js'), 'utf8');
-  assert.deepEqual(new Function('return ' + mcp.match(/const LAYOUTS = (\[[^\]]*\]);/)[1])(), [...FORMS]);
-  assert.match(mcp, /tool\('tv_open',[\s\S]*?\{ url: [^\n]*, layout \},\n\s*async \(\{ url, layout \}\) => out\(await cmd\(\{ t: 'nav', url, \.\.\.\(layout \? \{ layout \} : \{\}\) \}\)/);
-  assert.match(mcp, /tool\('tv_open_app',[\s\S]*?, layout \},\n\s*async \(\{ app, query, layout \}\)[\s\S]*?\{ t: 'nav', url, \.\.\.\(layout \? \{ layout \} : \{\}\) \}/);
-  assert.ok(mcp.includes('pill when the page is meant to be watched full screen (a video, a photo gallery, a map); ') && mcp.includes('default keeps the conversation panel'));
-  const plugin = fs.readFileSync(path.join(__dirname, '..', '..', 'plugin', 'tv-canvas', 'mcp', 'server.js'), 'utf8');
-  assert.equal(plugin, mcp, 'plugin sincronizado (npm run sync-plugin)');
+test('layout de Fogar: tv_open / tv_open_app lo aceptan (mismos valores que FORMS) y lo pasan a la orden nav', async () => {
+  for (const name of ['tv_open', 'tv_open_app']) assert.deepEqual(tool(name).shape.layout.unwrap().options, [...FORMS]);
+  assert.match(tool('tv_open').shape.layout.description, /^pill when the page is meant to be watched full screen \(a video, a photo gallery, a map\); default keeps the conversation panel/);
+  assert.deepEqual(await sent('tv_open', { url: 'a.es', layout: 'pill' }), [{ t: 'nav', url: 'a.es', layout: 'pill' }]);
+  assert.deepEqual(await sent('tv_open', { url: 'a.es' }), [{ t: 'nav', url: 'a.es' }]);
+  assert.deepEqual(await sent('tv_open_app', { app: 'youtube', layout: 'panel' }), [{ t: 'nav', url: 'https://www.youtube.com/', layout: 'panel' }]);
+  const read = (...p) => fs.readFileSync(path.join(__dirname, '..', '..', ...p), 'utf8');
+  assert.equal(read('plugin', 'tv-canvas', 'mcp', 'server.js'), read('mcp', 'server.js'), 'plugin sincronizado (npm run sync-plugin)');
+  assert.equal(read('plugin', 'tv-canvas', 'mcp', 'definitions.js'), read('remote', 'src', 'tools', 'definitions.js'), 'plugin sincronizado (npm run sync-plugin)');
 });
 
 test('control.nav con layout: avisa (onLayout) con la URL ya normalizada antes de navegar; sin layout o con una dirección mala, no; onNavigate en cada navegación buena', async () => {
