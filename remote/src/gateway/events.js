@@ -9,8 +9,8 @@
 // Siempre que se para solo (401, 403 o un fallo inesperado del bucle; no al llamar a stop()) queda en `off` y emite
 // `stopped`, para que quien lo creó lo suelte y abra otro cuando haga falta.
 // Los tipos de evento que no se conocen se ignoran. Los logs no llevan la clave ni texto, solo estados y códigos HTTP.
-// Herramientas para el agente (#480), si se pasan `tools`: tras cada `ready` declara el catálogo (PUT /tools/catalog) si
-// cambió o si el stream anterior se cerró hace más de `graceMs` (el gateway lo guarda 5 s tras cerrarse /events); un
+// Herramientas para el agente (#480), si se pasan `tools`: tras cada `ready` declara el catálogo (PUT /tools/catalog), también
+// en el corte normal: es barato y así no depende de la gracia del gateway (5 s) ni de que siga siendo el mismo proceso; un
 // `tool_call` con `call_id` (no el de §5, que lleva `phase`) va a `tools.dispatch`, que contesta con POST /tools/calls/{id},
 // y no se reenvía a los oyentes. El evento llega sin id: nunca se repite al reconectar.
 const { createSseParser } = require('./sse');
@@ -21,8 +21,6 @@ const MIN_RETRY_MS = 250;   // suelo del `retry:` que manda el gateway (un `retr
 // un aviso solo llega a quien escucha en ese momento (el gateway no lo repite) y la espera se comería ~1 s de voz.
 // Uno que acaba antes espera el `retry:` (un gateway que cierra en seguida una y otra vez no provoca un bucle caliente)
 const LONG_STREAM_MS = 5000;
-// la gracia del gateway es 5 s: con este margen, un hueco más largo vuelve a declarar el catálogo
-const CATALOG_GRACE_MS = 4000;
 
 /**
  * @typedef {{type:'ready',conversation?:string} | {type:'resync',conversation?:string}
@@ -66,11 +64,11 @@ function normalize(j) {
 
 /**
  * @param {{ base: string, key: string, log: { info: Function, warn: Function }, fetchImpl?: typeof fetch, retryMs?: number, maxBackoffMs?: number,
- *   longMs?: number, tools?: Tools | null, graceMs?: number }} o
+ *   longMs?: number, tools?: Tools | null }} o
  *   longMs: lo que debe durar un stream que acaba bien para reabrirlo sin esperar (LONG_STREAM_MS; las pruebas lo acortan)
- *   tools: las herramientas que la tele ofrece al agente (src/gateway/tools.js); graceMs: CATALOG_GRACE_MS
+ *   tools: las herramientas que la tele ofrece al agente (src/gateway/tools.js)
  */
-function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000, maxBackoffMs = 30_000, longMs = LONG_STREAM_MS, tools = null, graceMs = CATALOG_GRACE_MS }) {
+function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000, maxBackoffMs = 30_000, longMs = LONG_STREAM_MS, tools = null }) {
   const subs = new Set();
   /** @type {'off' | 'ok' | 'reconnecting'} */ let state = 'off';
   /** @type {AbortController | null} */ let ctl = null;
@@ -78,22 +76,18 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
   /** @type {string | null} */ let lastId = null;
   let baseMs = retryMs;     // el `retry:` del gateway, si lo manda
   let fails = 0;            // fallos seguidos desde el último `ready`
-  let closedAt = 0;         // cuándo acabó el último stream
-  /** @type {string | null} */ let sent = null;     // el catálogo que el gateway aceptó (JSON)
   let declaring = false, again = false, lastPut = '';
 
-  /** PUT del catálogo si hace falta (ver arriba); uno a la vez, y si llega otro `ready` mientras, se mira otra vez al acabar. */
+  /** PUT del catálogo (ver arriba); uno a la vez, y si llega otro `ready` mientras, otro al acabar. */
   function declare() {
     if (!tools) return;
     if (declaring) { again = true; return; }
-    let catalog, json;
-    try { catalog = tools.buildCatalog(); json = JSON.stringify(catalog); }
+    let catalog;
+    try { catalog = tools.buildCatalog(); }
     catch (e) { log.warn('events: no se pudo armar el catálogo', e instanceof Error ? e.name : ''); return; }
-    if (json === sent && Date.now() - closedAt < graceMs) return;
     declaring = true;
     putCatalog({ base, key, catalog, fetchImpl }).then(({ status, detail }) => {
       const ok = status >= 200 && status < 300;
-      sent = ok ? json : null;
       // solo códigos y rutas de campo del gateway (nunca valores); una vez por cambio, no en cada reintento
       const d = typeof detail === 'string' ? detail : detail && typeof detail === 'object' ? [detail.code, detail.field, detail.error].filter(x => typeof x === 'string').join(' ') : '';
       const what = ok ? 'ok' : `HTTP ${status}${d ? ' ' + d.slice(0, 120) : ''}`;
@@ -158,7 +152,6 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
     while (!mine.signal.aborted) {
       const t0 = Date.now();
       const r = await once(mine.signal);
-      closedAt = Date.now();
       if (r === 'stop' || mine.signal.aborted) return;
       if (r === 'end' && Date.now() - t0 >= longMs) continue;   // el corte normal: se reabre ya
       let wait = baseMs;
@@ -177,7 +170,7 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
       if (ctl) return;
       const mine = ctl = new AbortController();
       state = 'reconnecting';
-      fails = 0; baseMs = retryMs; sent = null;
+      fails = 0; baseMs = retryMs;
       loop(mine).catch(e => log.warn('events: error inesperado', e instanceof Error ? e.message : String(e)))
         .finally(() => { if (ctl === mine) { ctl = null; state = 'off'; emit({ type: 'stopped' }); } });   // se paró solo
     },

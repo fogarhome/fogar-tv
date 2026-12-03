@@ -302,28 +302,20 @@ test('al abrir /events (tras ready) declara el catálogo con PUT /tools/catalog'
   } finally { c.stop(); await f.stop(); }
 });
 
-test('catalog re-sent on reconnect (pasada la gracia); el corte normal de ~25 s, sin cambios, no lo repite', async () => {
-  // un stream que acaba y se reabre al momento: dentro de la gracia del gateway el catálogo sigue allí
+test('catalog re-sent on every ready: también en el corte normal de ~25 s (un gateway reiniciado lo ha perdido)', async () => {
+  // un stream que acaba y se reabre al momento: cada ready lo vuelve a declarar, sin fiarse de la gracia del gateway
   const quick = await toolsGateway((res, n) => { res.write(sse('ready', {}, n)); if (n < 3) res.end(); });
-  const a = mk(quick, { retryMs: 10, tools: { buildCatalog: () => CATALOG, dispatch: async () => {} }, graceMs: 5000 });
+  const a = mk(quick, { retryMs: 10, tools: { buildCatalog: () => CATALOG, dispatch: async () => {} } });
   try {
     a.c.start();
-    await until(() => quick.streams >= 3 && a.got.filter(e => e.type === 'ready').length >= 3);
-    await new Promise(r => setTimeout(r, 50));
-    assert.equal(quick.puts.length, 1);
+    await until(() => quick.puts.length >= 3);
+    assert.deepEqual(quick.puts.map(p => p.body), [CATALOG, CATALOG, CATALOG]);
   } finally { a.c.stop(); await quick.stop(); }
-  // reconexión tras un hueco mayor que la gracia: se vuelve a declarar
-  const slow = await toolsGateway((res, n) => { res.write(sse('ready', {}, n)); if (n < 2) res.end(); });
-  const b = mk(slow, { retryMs: 10, tools: { buildCatalog: () => CATALOG, dispatch: async () => {} }, graceMs: 0 });
-  try {
-    b.c.start();
-    await until(() => slow.puts.length >= 2);
-  } finally { b.c.stop(); await slow.stop(); }
-  // y si el catálogo cambió (un perfil nuevo), en el siguiente ready aunque sea dentro de la gracia
+  // y si el catálogo cambió (un perfil nuevo), en el siguiente ready va el nuevo
   let profiles = [];
   const open = [];
   const changed = await toolsGateway((res, n) => { res.write(sse('ready', {}, n)); open.push(res); });
-  const d = mk(changed, { retryMs: 10, tools: { buildCatalog: () => ({ ...CATALOG, profiles }), dispatch: async () => {} }, graceMs: 5000 });
+  const d = mk(changed, { retryMs: 10, tools: { buildCatalog: () => ({ ...CATALOG, profiles }), dispatch: async () => {} } });
   try {
     d.c.start();
     await until(() => changed.puts.length >= 1);
@@ -336,7 +328,7 @@ test('catalog re-sent on reconnect (pasada la gracia); el corte normal de ~25 s,
 
 test('un PUT rechazado se reintenta en el siguiente ready y se apunta una vez, sin datos', async () => {
   const f = await toolsGateway((res, n) => { res.write(sse('ready', {}, n)); if (n < 3) res.end(); }, { putStatus: 403 });
-  const { c, logs } = mk(f, { retryMs: 10, tools: { buildCatalog: () => CATALOG, dispatch: async () => {} }, graceMs: 5000 });
+  const { c, logs } = mk(f, { retryMs: 10, tools: { buildCatalog: () => CATALOG, dispatch: async () => {} } });
   try {
     c.start();
     await until(() => f.puts.length >= 3);
