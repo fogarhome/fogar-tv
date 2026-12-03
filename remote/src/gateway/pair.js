@@ -8,8 +8,9 @@ const { execFile } = require('node:child_process');
 
 const CLIENT_TYPE = 'screen';
 const OUTPUT_MODE = ['audio', 'text', 'status'];
-// Lo que la tele pide al canjear: hablar con Fogar (crear y escribir en conversaciones).
-const SCOPES = ['conversations:write'];
+// Lo que la tele pide al canjear: hablar con Fogar (crear y escribir en conversaciones) y ofrecer sus herramientas al
+// agente (#480). El gateway concede lo pedido ∩ lo aprobado en el código.
+const SCOPES = ['conversations:write', 'tools:provide'];
 
 /** «482 913» → «482913»; null si no son 6 cifras. @param {any} v */
 const cleanCode = v => { const s = String(v ?? '').replace(/[\s-]/g, ''); return /^\d{6}$/.test(s) ? s : null; };
@@ -44,7 +45,7 @@ async function redeem({ http, code, name, fetchImpl = fetch, timeoutMs = 8000 })
  */
 function localCode({ name, agent, exec = execFile }) {
   const args = ['--json', 'pair', '--type', CLIENT_TYPE, '--name', String(name || 'tele').slice(0, 80),
-    ...(agent ? ['--agent', agent, '--allowed-agent', agent] : []), '--scope', SCOPES[0], '--no-wait'];
+    ...(agent ? ['--agent', agent, '--allowed-agent', agent] : []), ...SCOPES.flatMap(s => ['--scope', s]), '--no-wait'];
   return new Promise(resolve => exec('fogar-gw', args, { timeout: 15000, maxBuffer: 1 << 20 }, (err, out) => {
     if (err) return resolve({ error: /** @type {any} */ (err).code === 'ENOENT' ? 'fogar-gw no está instalado en este equipo' : 'fogar-gw no ha podido sacar el código' });
     let body; try { body = JSON.parse(String(out)); } catch { body = null; }

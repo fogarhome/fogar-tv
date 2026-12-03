@@ -26,6 +26,7 @@ const { createAndroidTv } = require('./src/tv/android-tv');
 const { createGatewayLink } = require('./src/gateway/link');
 const { createGatewayStore } = require('./src/gateway/store');
 const { createGatewayFeature } = require('./src/features/gateway');
+const { createGatewayTools } = require('./src/gateway/tools');
 const { createAutoPair } = require('./src/gateway/autopair');
 const createTalk = require('./src/features/talk');
 const { createSpeaker } = require('./src/tv/speaker');
@@ -153,9 +154,13 @@ const netflix = createNetflix({ cdp, cfg: CFG, store: createJsonStore(CFG.FILES.
   } });
 // «Seguir viendo» e historial de Netflix: lo lee una pestaña oculta de vez en cuando; lo usan el reposo y el agente
 const nfxWatch = createWatch({ cdp, netflix, store: createJsonStore(CFG.FILES.watching, { fallback: {} }), log: log.info, onChange: () => idle.nfxChanged(), self: SELF });
-netflix.extend({ ...nfxWatch.ops,
+// Con `pid` (el perfil enlazado de quien pregunta, por el gateway) va directo a su lectura: las tarjetas son del perfil por
+// defecto y no se pintan, y sus títulos no van al log
+const nfxOps = nfxWatch.ops;
+netflix.extend({ ...nfxOps,
   // «¿qué estoy viendo?»: además de la respuesta para el agente, la lista con sus imágenes en la conversación
   watching: m => {
+    if (m.pid) return nfxOps.watching(m);
     // «¿por dónde voy de X?»: la tarjeta grande de esa serie (la que diga el agente o, si no, la que se nombra en la
     // pregunta); si no, la lista de lo que está a medias
     const it = m.title ? { title: m.title } : nfxWatch.named(talkView.asked());
@@ -165,18 +170,21 @@ netflix.extend({ ...nfxWatch.ops,
     return nfxWatch.watching(m.title);
   },
   // «¿qué he visto últimamente?»: además de los días, las últimas series con sus imágenes en la conversación
-  history: () => {
+  history: m => {
+    if (m.pid) return nfxOps.history(m);
     const card = nfxWatch.media('recent'), shown = !!card && talkView.media(card);
     log.info(`netflix: «qué he visto» (tarjeta en la conversación: ${shown ? 'sí' : card ? 'no, la capa no la admite ahora' : 'no, sin datos'})`);
     return nfxWatch.history();
   },
   // «¿qué es lo último que estaba viendo?»: la respuesta y su tarjeta con el ▶ sin pulsar (no se pone nada)
-  last: () => {
+  last: m => {
+    if (m.pid) return nfxOps.last(m);
     const r = nfxWatch.last(), card = r.error ? null : nfxWatch.media('play', r), shown = !!card && talkView.media(card);
     log.info(`netflix: «lo último que veía»: ${r.title || r.error}${shown ? ' (tarjeta en la conversación)' : ''}`);
     return r;
   },
-  play_last: async () => {
+  play_last: async m => {
+    if (m.pid) return nfxOps.play_last(m);
     const r = await nfxWatch.playLast();
     log.info(`netflix: «ponme lo último»: ${r.error || r.last}`);
     return r;
@@ -209,8 +217,14 @@ const idle = createIdle({
 });
 // Fogar Gateway (voz): la conexión (src/gateway/link.js) guarda a qué gateway y con qué clave (gateway.json) y si funciona;
 // sin dirección o sin clave todo se comporta como un Gateway caído
+// Herramientas para el agente (#480): la tele declara sus tv_* al gateway al abrir /events y atiende cada llamada en proceso,
+// con las mismas órdenes y permisos que el MCP (token maestro: admin) y lo mismo que da su API (/api/state, /api/events)
+const gwTools = createGatewayTools({ log,
+  io: { cmd: m => run(m, null), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
+    events: async since => ({ last: stage.lastEvent(), events: stage.events.filter(e => e.n > since), stage: stage.stage.kind, data: stage.stage.data }) },
+  profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
 const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR, 'gateway.json')),
-  envUrl: CFG.GATEWAY_URL, envKey: CFG.GATEWAY_KEY, agent: CFG.AGENT, log, onChange: () => broadcast() });
+  envUrl: CFG.GATEWAY_URL, envKey: CFG.GATEWAY_KEY, agent: CFG.AGENT, log, onChange: () => broadcast(), tools: gwTools });
 gwKey = gw.key;
 const gateway = createGatewayFeature({ link: gw, name: CFG.NAME, agent: CFG.AGENT, port: CFG.GATEWAY_PORT, log });
 gw.check();

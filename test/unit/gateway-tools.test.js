@@ -1,0 +1,132 @@
+'use strict';
+// Herramientas que la tele ofrece al agente por el gateway (#480): el catálogo (PUT /tools/catalog) y el despacho de un
+// `tool_call` en proceso, con su respuesta (POST /tools/calls/{id}). Órdenes de mentira: nada toca la tele.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+
+const { createGatewayTools } = require(path.join(__dirname, '..', '..', 'remote', 'src', 'gateway', 'tools'));
+
+// los 27 nombres de la familia `tv` del plugin Fogar (fogar-openclaw, src/families.ts)
+const TV = ['tv_state', 'tv_open', 'tv_open_app', 'tv_netflix', 'tv_youtube', 'tv_nav', 'tv_media', 'tv_volume', 'tv_power', 'tv_source',
+  'tv_channel', 'tv_spotify', 'tv_key', 'tv_type', 'tv_links', 'tv_click_text', 'tv_click_at', 'tv_screenshot', 'tv_present', 'tv_show_html',
+  'tv_update', 'tv_close', 'tv_toast', 'tv_activity', 'tv_idle', 'tv_admin_link', 'tv_events'];
+// límites del gateway (fogar-gateway, services/tools/catalog.py)
+const MAX_TOOLS = 64, MAX_DESCRIPTION_BYTES = 2048, MAX_SCHEMA_BYTES = 16 * 1024, MAX_PROFILES = 32;
+const bytes = v => Buffer.byteLength(typeof v === 'string' ? v : JSON.stringify(v), 'utf8');
+
+function rig({ cmd, profiles = () => [{ id: 'netflix:gc', label: 'Netflix · Carmen' }] } = {}) {
+  const sent = [], posted = [], logs = [];
+  const io = {
+    cmd: cmd || (async m => { sent.push(m); return { ok: 1 }; }),
+    state: async () => ({ title: 'x' }), events: async since => ({ since }),
+  };
+  const log = { info: (...a) => logs.push(a.join(' ')), warn: (...a) => logs.push(a.join(' ')) };
+  const tools = createGatewayTools({ io, profiles, log });
+  const post = async (id, body) => { posted.push([id, body]); return 204; };
+  const call = (tool, args, audience = { kind: 'household' }) => tools.dispatch({ type: 'tool_call', callId: 'c1', tool, args, audience }, post);
+  return { tools, sent, posted, logs, call, last: () => posted[posted.length - 1] };
+}
+
+test('catalog has 27 tv_* tools and netflix profiles, dentro de los límites del gateway', () => {
+  const c = rig().tools.buildCatalog();
+  assert.equal(c.family, 'tv');
+  assert.deepEqual(c.tools.map(t => t.name).sort(), [...TV].sort());
+  assert.deepEqual(c.profiles, [{ id: 'netflix:gc', label: 'Netflix · Carmen' }]);
+  assert.ok(c.tools.length <= MAX_TOOLS && c.profiles.length <= MAX_PROFILES);
+  for (const t of c.tools) {
+    assert.ok(t.description && bytes(t.description) <= MAX_DESCRIPTION_BYTES, t.name + ': descripción');
+    assert.equal(t.input_schema.type, 'object', t.name);
+    assert.ok(bytes(t.input_schema) <= MAX_SCHEMA_BYTES, t.name + ': esquema');
+    assert.ok(!JSON.stringify(t.input_schema).includes('$ref'), t.name + ': sin $ref');
+    assert.ok(Number.isInteger(t.timeout_s) && t.timeout_s >= 1 && t.timeout_s <= 60, t.name + ': timeout_s');
+    assert.equal(typeof t.confirm, 'boolean');
+  }
+  const nfx = c.tools.find(t => t.name === 'tv_netflix').input_schema;
+  assert.deepEqual(nfx.required, ['action']);
+  assert.ok(nfx.properties.action.enum.includes('play_last'));
+});
+
+test('tv_admin_link sale con confirm (el gateway nunca se la ofrece al agente); las demás, no', () => {
+  const c = rig().tools.buildCatalog();
+  assert.deepEqual(c.tools.filter(t => t.confirm).map(t => t.name), ['tv_admin_link']);
+});
+
+test('perfiles: solo los que cumplen el formato del gateway, como mucho 32', () => {
+  const ps = [{ id: 'netflix:ok', label: 'Netflix · Ok' }, { id: 'Netflix:MAL', label: 'x' }, { id: 'netflix:sin-label', label: '' },
+    ...Array.from({ length: 40 }, (_, i) => ({ id: 'netflix:p' + i, label: 'P' + i }))];
+  const c = rig({ profiles: () => ps }).tools.buildCatalog();
+  assert.equal(c.profiles.length, MAX_PROFILES);
+  assert.deepEqual(c.profiles[0], { id: 'netflix:ok', label: 'Netflix · Ok' });
+  assert.ok(c.profiles.every(p => /^[a-z0-9:_-]{1,64}$/.test(p.id) && p.label.length >= 1 && p.label.length <= 64));
+});
+
+test('dispatch posts result: la orden en proceso y {ok: true, result} con el call_id', async () => {
+  const r = rig();
+  await r.call('tv_power', { state: 'off' });
+  assert.deepEqual(r.sent, [{ t: 'power', on: false }]);
+  assert.deepEqual(r.posted, [['c1', { ok: true, result: { ok: 1 } }]]);
+  await r.call('tv_state', {});
+  assert.deepEqual(r.last(), ['c1', { ok: true, result: { title: 'x' } }]);
+});
+
+test('personal action without profile → personal_data (conversación del hogar o persona sin perfil enlazado)', async () => {
+  for (const audience of [{ kind: 'household' }, { kind: 'person', user_id: 'u1', profile: null }, undefined]) {
+    for (const action of ['watching', 'history', 'last', 'play_last']) {
+      const r = rig();
+      await r.tools.dispatch({ type: 'tool_call', callId: 'c9', tool: 'tv_netflix', args: { action, profile: 'Alfonso' }, audience }, async (id, b) => { r.posted.push([id, b]); });
+      assert.deepEqual(r.posted, [['c9', { ok: false, error: 'personal_data' }]], `${action} ${JSON.stringify(audience)}`);
+      assert.deepEqual(r.sent, [], 'no llega a Netflix');
+    }
+  }
+});
+
+test('personal action uses audience profile, not default (ni el que diga el agente)', async () => {
+  const r = rig();
+  await r.call('tv_netflix', { action: 'watching', title: 'Suits', profile: 'Alfonso' }, { kind: 'person', user_id: 'u1', profile: 'netflix:gc' });
+  assert.deepEqual(r.sent, [{ t: 'netflix', op: 'watching', title: 'Suits', id: undefined, pid: 'netflix:gc' }]);
+  await r.call('tv_netflix', { action: 'play_last' }, { kind: 'person', user_id: 'u1', profile: 'netflix:gc' });
+  assert.equal(r.sent[1].pid, 'netflix:gc');
+  assert.equal(r.sent[1].profile, undefined);
+});
+
+test('play without profile uses default; con perfil nombrado, ese (no es personal)', async () => {
+  const r = rig();
+  await r.call('tv_netflix', { action: 'play', title: 'Suits' }, { kind: 'person', user_id: 'u1', profile: 'netflix:gc' });
+  assert.deepEqual(r.sent[0], { t: 'netflix', op: 'play', title: 'Suits', query: 'Suits', id: undefined, profile: undefined });
+  await r.call('tv_netflix', { action: 'open', profile: 'Carmen' });
+  assert.equal(r.sent[1].profile, 'Carmen');
+});
+
+test('handler throw → internal_error, sin argumentos ni mensaje en el log', async () => {
+  const r = rig({ cmd: async () => { throw new Error('secreto: texto del usuario'); } });
+  await r.call('tv_type', { text: 'contraseña123' });
+  assert.deepEqual(r.posted, [['c1', { ok: false, error: 'internal_error' }]]);
+  assert.ok(r.logs.length > 0);
+  for (const l of r.logs) assert.ok(!/contraseña|secreto/.test(l), l);
+});
+
+test('argumentos que no cumplen el esquema → invalid_args, sin tocar la tele; herramienta desconocida → unknown_tool', async () => {
+  const r = rig();
+  await r.call('tv_power', { state: 'medio' });
+  assert.deepEqual(r.last(), ['c1', { ok: false, error: 'invalid_args' }]);
+  await r.call('tv_nope', {});
+  assert.deepEqual(r.last(), ['c1', { ok: false, error: 'unknown_tool' }]);
+  assert.deepEqual(r.sent, []);
+});
+
+test('errores de la tele: un código va como error; un texto para la persona, dentro del resultado', async () => {
+  const r = rig({ cmd: async m => (m.t === 'power' ? { error: 'tv_not_configured' } : { error: 'No encuentro «X» en Netflix' }) });
+  await r.call('tv_power', { state: 'on' });
+  assert.deepEqual(r.last(), ['c1', { ok: false, error: 'tv_not_configured' }]);
+  await r.call('tv_netflix', { action: 'play', title: 'X' });
+  assert.deepEqual(r.last(), ['c1', { ok: true, result: { error: 'No encuentro «X» en Netflix' } }]);
+});
+
+test('si el POST del resultado falla, se apunta sin datos y no rompe nada', async () => {
+  const r = rig();
+  await r.tools.dispatch({ type: 'tool_call', callId: 'c1', tool: 'tv_type', args: { text: 'hola privado' }, audience: { kind: 'household' } },
+    async () => { throw new Error('red caída'); });
+  assert.ok(r.logs.some(l => /tools/.test(l)));
+  for (const l of r.logs) assert.ok(!/hola privado/.test(l), l);
+});
