@@ -56,6 +56,9 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [] }
     },
     // como a un invitado: el perfil es el de por defecto (o, en lo personal, el enlazado de quien pregunta); nunca lo elige el agente
     tv_netflix: a => { if (a.action === 'set_default_profile') return 'not_allowed'; delete a.profile; },
+    // Spotify es una sola cuenta, la del titular: su biblioteca no es de quien pregunta (ni con audiencia persona)
+    tv_spotify: a => (a.action === 'like' ? 'not_allowed'
+      : ['recent', 'playlists'].includes(a.action) || (a.action === 'uri' && /^(liked$|spotify:collection|spotify:user:)/.test(a.uri || '')) ? 'personal_data' : undefined),
     // las diapositivas con `html` lo meten tal cual en la página (innerHTML): por el gateway, solo texto e imágenes
     tv_present: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
     tv_update: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
@@ -79,6 +82,12 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [] }
    *  para la persona («No encuentro X en Netflix») va dentro del resultado, para que el agente pueda contarlo. @param {any} r */
   const answer = r => (r && typeof r.error === 'string' && CODE.test(r.error) ? { ok: false, error: r.error } : { ok: true, result: r ?? null });
 
+  // y lo que no sale de una respuesta que sí se da
+  /** @type {Record<string, (a: any, r: any) => void>} */
+  const TRIM = {
+    tv_spotify: (a, r) => { if (a.action === 'now' && r && typeof r === 'object') delete r.liked; },   // su «me gusta», del titular
+  };
+
   /** @param {import('./events').ToolCall} ev @param {(callId: string, result: any) => Promise<any>} post */
   async function dispatch(ev, post) {
     const d = byName.get(ev.tool);
@@ -93,7 +102,11 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [] }
       else {
         // sin público (no debería pasar) cuenta como del hogar: lo personal da personal_data
         const audience = ev.audience && typeof ev.audience === 'object' ? ev.audience : { kind: 'household' };
-        try { res = answer(await d.run(p.data, { ...io, audience })); }
+        try {
+          const r = await d.run(p.data, { ...io, audience });
+          TRIM[d.name]?.(p.data, r);
+          res = answer(r);
+        }
         catch (e) {
           log.warn(`tools: ${d.name} falló (${e instanceof Error ? e.name : typeof e})`);   // ni el mensaje: puede llevar argumentos
           res = { ok: false, error: 'internal_error' };

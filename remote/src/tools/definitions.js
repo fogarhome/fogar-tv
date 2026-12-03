@@ -127,7 +127,8 @@ function defineTools(z) {
         'play, pause, playpause, next, prev, volume (level 0-100), seek (ms, or pos 0-1), shuffle (state true/false, omit to toggle), repeat (state off|context|track, omit to cycle), ' +
         'like (save/unsave the current track to "Tus me gusta"; state true/false, omit to toggle), queue (next up), queue_add (uri of a track), playlists (the user\'s playlists), recent (recently played), ' +
         'search_play (query + type track|album|artist|playlist: finds the best match and plays it — use this for "ponme X"), search (list candidates with URIs), uri (play a Spotify link/URI; with a playlist/album uri, offset = track uri to start there). ' +
-        'If it reports Spotify not configured/connected or missing permissions, tell the user in one sentence.',
+        'If it reports Spotify not configured/connected or missing permissions, tell the user in one sentence. ' +
+        'Through Fogar the account is the owner\'s: playlists, recent and the liked songs give personal_data and like is not available.',
       shape: {
         action: z.enum(['status', 'now', 'play', 'pause', 'playpause', 'next', 'prev', 'volume', 'seek', 'shuffle', 'repeat', 'like', 'queue', 'queue_add', 'playlists', 'recent', 'search_play', 'search', 'uri']),
         ms: z.number().optional(), pos: z.number().min(0).max(1).optional(), state: z.union([z.boolean(), z.enum(['off', 'context', 'track'])]).optional(),

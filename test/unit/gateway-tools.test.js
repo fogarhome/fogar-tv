@@ -163,6 +163,27 @@ test('tv_open por el gateway: solo webs públicas; nada de la red de casa, la pr
   assert.deepEqual(r.sent, [], 'nada llega a la tele');
 });
 
+test('tv_spotify por el gateway: la cuenta es del titular; su biblioteca no sale, aunque pregunte una persona', async () => {
+  const r = rig({ cmd: async m => { r.sent.push(m); return m.a === 'now' ? { title: 'Despechá', liked: true, colors: {} } : { ok: 1 }; } });
+  for (const audience of [{ kind: 'household' }, { kind: 'person', user_id: 'u1', profile: 'netflix:gc' }]) {
+    for (const action of ['recent', 'playlists']) {
+      await r.call('tv_spotify', { action }, audience);
+      assert.deepEqual(r.last(), ['c1', { ok: false, error: 'personal_data' }], action);
+    }
+    for (const uri of ['liked', 'spotify:collection', 'spotify:user:abc:collection']) {
+      await r.call('tv_spotify', { action: 'uri', uri }, audience);
+      assert.deepEqual(r.last(), ['c1', { ok: false, error: 'personal_data' }], uri);
+    }
+    await r.call('tv_spotify', { action: 'like' }, audience);
+    assert.deepEqual(r.last(), ['c1', { ok: false, error: 'not_allowed' }]);
+  }
+  assert.deepEqual(r.sent, []);
+  await r.call('tv_spotify', { action: 'now' });
+  assert.deepEqual(r.last(), ['c1', { ok: true, result: { title: 'Despechá', colors: {} } }], 'now, sin liked');
+  await r.call('tv_spotify', { action: 'queue_add', uri: 'spotify:track:1' });
+  assert.deepEqual(r.last(), ['c1', { ok: true, result: { ok: 1 } }]);
+});
+
 test('handler throw → internal_error, sin argumentos ni mensaje en el log', async () => {
   const r = rig({ cmd: async () => { throw new Error('secreto: texto del usuario'); } });
   await r.call('tv_type', { text: 'contraseña123' });
