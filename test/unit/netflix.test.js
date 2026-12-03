@@ -73,6 +73,12 @@ test('Netflix: la primera vez abre su pestaña, pasa la pantalla de perfiles y a
   assert.deepEqual(store.get().profiles, PROFILES, 'los perfiles se guardan para ir directo la próxima vez');
 });
 
+test('Netflix: perfiles para el gateway, con un id estable (su guid) que cumple [a-z0-9:_-]{1,64}', () => {
+  const n = createNetflix({ cdp: fakeTv().cdp, cfg: {}, store: memStore({ profiles: { ...PROFILES, 'Raro ✨': 'G-Ñ/1', ['x'.repeat(80)]: 'GL' } }), ...fast });
+  assert.deepEqual(n.profileIds().map(p => [p.id, p.name]), [['netflix:gc', 'Carmen'], ['netflix:ga', 'Alfonso'], ['netflix:gp', 'Pablo'], ['netflix:gl', 'x'.repeat(80)]]);
+  assert.deepEqual(createNetflix({ cdp: fakeTv().cdp, cfg: {}, store: memStore(), ...fast }).profileIds(), [], 'sin perfiles aprendidos, ninguno');
+});
+
 test('Netflix: volver a abrirlo no recarga (la pestaña se queda cargada detrás) y al salir se pausa', async () => {
   const { cdp, nf, log } = fakeTv();
   const n = createNetflix({ cdp, cfg: { NETFLIX_PROFILE: 'Alfonso' }, store: memStore({ profiles: PROFILES }), ...fast });

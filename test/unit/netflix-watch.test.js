@@ -42,6 +42,7 @@ test('historial: fecha, serie, temporada y capítulo, aunque lleven dos puntos',
 function rig({ active = false, tabGuid = null, alive = false, read, last = null, now } = {}) {
   const seen = [];
   const netflix = {
+    profileIds: () => [{ id: 'netflix:ga', name: 'Alfonso', guid: 'GA' }, { id: 'netflix:gc', name: 'Carmen', guid: 'GC' }],
     isActive: () => active,
     profileInfo: () => ({ name: 'Alfonso', guid: 'GA', alive: alive || !!tabGuid, tabGuid }),
     learn: () => {},
@@ -54,6 +55,48 @@ function rig({ active = false, tabGuid = null, alive = false, read, last = null,
   const w = W.createWatch({ cdp, netflix, store, self: 'http://127.0.0.1:8787', onChange: () => changed.push(1), ...(now ? { now } : {}), read: read || (async (tab, o) => { seen.push('read:' + o.guid + ':' + o.canSwitch); return { profile: 'GA', items: ITEMS, history: HISTORY, warn: [] }; }) });
   return { w, seen, store, changed };
 }
+
+test('por el gateway (pid): lo personal es del perfil de quien pregunta, nunca el de por defecto', async () => {
+  const reads = [];
+  const MINE = [{ ...ITEMS[1], id: 1003, title: 'Lo de Carmen' }];
+  const { w, seen, store } = rig({
+    last: { at: Date.now(), id: '1002', title: 'Una película' },   // lo último puesto en esta tele (otro perfil): no cuenta
+    read: async (tab, o) => {
+      reads.push(`${o.guid}:${o.name}:${o.canSwitch}`);
+      return o.guid === 'GC' ? { profile: 'GC', items: MINE, history: [{ day: '2026-10-21', id: 1003, title: 'Lo de Carmen', season: null, episode: null }], warn: [] }
+        : { profile: 'GA', items: ITEMS, history: HISTORY, warn: [] };
+    },
+  });
+  await w.refresh();                         // el de por defecto (Alfonso), el del reposo
+  reads.length = 0;
+  const r = await w.ops.watching({ pid: 'netflix:gc' });
+  assert.equal(r.profile, 'Carmen');
+  assert.deepEqual(r.items.map(i => i.title), ['Lo de Carmen']);
+  assert.deepEqual(reads, ['GC:Carmen:true'], 'se lee su perfil');
+  assert.deepEqual((await w.ops.history({ pid: 'netflix:gc' })).often, [{ title: 'Lo de Carmen', episodes: 1 }]);
+  assert.equal(reads.length, 1, 'la segunda vez, de lo ya leído');
+  assert.equal((await w.ops.last({ pid: 'netflix:gc' })).title, 'Lo de Carmen');
+  await w.ops.play_last({ pid: 'netflix:gc' });
+  assert.deepEqual(seen.pop(), { id: '1003', title: 'Lo de Carmen', profile: 'Carmen' }, 'lo pone en su perfil');
+  // lo de Carmen no pisa lo guardado ni el reposo
+  assert.equal(store.get().profile, 'Alfonso');
+  assert.equal(w.watching().items.length, 2);
+  // el de por defecto, de lo ya leído; con «por dónde voy de X», solo esa
+  assert.deepEqual((await w.ops.watching({ pid: 'netflix:ga', title: 'una película' })).items.map(i => i.id), [1002]);
+  assert.equal(reads.length, 1);
+  assert.deepEqual(await w.ops.watching({ pid: 'netflix:zz' }), { error: 'unknown_profile' });
+  // sin pid (el mando, el MCP): lo de siempre, el de por defecto
+  assert.equal((await w.ops.watching({})).profile, 'Alfonso');
+});
+
+test('por el gateway (pid): con Netflix delante no se cambia de perfil para leer el de otra persona', async () => {
+  const { w, seen } = rig({ active: true });
+  assert.match((await w.ops.watching({ pid: 'netflix:gc' })).error, /delante/);
+  assert.ok(!seen.includes('bgTab'));
+  const b = rig({ tabGuid: 'GA' });
+  await b.w.ops.watching({ pid: 'netflix:gc' });
+  assert.ok(b.seen.includes('read:GC:false'), 'la pestaña viva está en otro perfil: no se toca la cookie ' + b.seen.join(','));
+});
 
 test('lectura: en una pestaña de fondo, guarda, avisa al reposo y la cierra siempre', async () => {
   const { w, seen, store, changed } = rig();

@@ -294,6 +294,11 @@ module.exports = function createNetflix({ cdp, cfg, store, log = () => {}, wait 
   function profiles() {
     return { profile: defaultProfile() || null, profiles: Object.keys(data.profiles || {}) };
   }
+  /** Los perfiles para el gateway (#480): `id` estable (su guid, sobrevive a un cambio de nombre) con la forma que acepta. */
+  function profileIds() {
+    return Object.entries(data.profiles || {}).map(([name, guid]) => ({ id: 'netflix:' + String(guid).toLowerCase(), name, guid }))
+      .filter(p => /^netflix:[a-z0-9_-]{1,56}$/.test(p.id));
+  }
   /** Perfil por defecto (desde el mando). @param {string} name */
   function setProfile(name) {
     name = String(name || '').trim();
@@ -316,7 +321,7 @@ module.exports = function createNetflix({ cdp, cfg, store, log = () => {}, wait 
   }
 
   return {
-    isNetflix, open, search, play, leave, profiles, setProfile, run, isActive, profileInfo, learn,
+    isNetflix, open, search, play, leave, profiles, profileIds, setProfile, run, isActive, profileInfo, learn,
     /** lo último que se puso o se estaba viendo: { at, id?, title?, vid? } (vid: id del capítulo) */
     last: () => data.last || null,
     /** añade órdenes (op → función) @param {Record<string, (m: any) => any>} ops */
