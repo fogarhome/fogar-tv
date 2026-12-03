@@ -7,7 +7,9 @@ const { execFile } = require('node:child_process');
 const { isIP } = require('node:net');
 
 const PORT = 8004;
-const TLS_PORT = 8443; // `tailscale serve` cuando el 443 está ocupado
+// Gateway 5.2.1: publica https en el primer puerto libre de esta lista (o se queda en `port` si ya iba ahí);
+// los 5.2.0 pueden estar en el 443 o el 8443 (`tailscale serve`).
+const TLS_PORTS = [8444, 8445, 9443, 10443, 18443];
 
 /**
  * Lo que escribe una persona → las dos direcciones del gateway. Vale «green-house», «green-house:8004»,
@@ -36,8 +38,8 @@ const isLoopback = host => host === 'localhost' || host === '127.0.0.1' || host 
 /**
  * ¿Hay un Fogar ahí? Un equipo sin esquema que no es este se prueba por https y, si no, por http (en la tailnet el
  * gateway puede servir https, y entonces http plano contesta 400); con esquema, solo como se escribió. Un nombre sin
- * puerto (ni IP: el certificado de ts.net no vale para una IP) sigue el orden de docs/client-protocol.md: https 443,
- * https 8443, https en `port` (gateway 5.1) y http en `port`. Cada intento con su plazo. @param {string} input @param {{ port?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} [o]
+ * puerto (ni IP: el certificado de ts.net no vale para una IP) prueba https en TLS_PORTS (gateway 5.2.1), https 443 y
+ * 8443 (5.2.0), https en `port` (5.1) y http en `port`. Cada intento con su plazo. @param {string} input @param {{ port?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} [o]
  * @returns {Promise<{ http: string, ws: string, host: string, name: string, version: string, pairing: any } | null>}
  */
 async function probe(input, { port = PORT, timeoutMs = 1500, fetchImpl = fetch } = {}) {
@@ -48,7 +50,7 @@ async function probe(input, { port = PORT, timeoutMs = 1500, fetchImpl = fetch }
   const named = !isLoopback(first.host) && !isIP(first.host.replace(/^\[|\]$/g, ''));
   const noPort = !new URL('http://' + raw).port;
   const tries = !bare || isLoopback(first.host) ? [first]
-    : named && noPort ? [`https://${first.host}`, `https://${first.host}:${TLS_PORT}`, `https://${first.host}:${port}`].map(u => endpoints(u, port)).concat(first)
+    : named && noPort ? [...TLS_PORTS.map(p => `https://${first.host}:${p}`), `https://${first.host}`, `https://${first.host}:8443`, `https://${first.host}:${port}`].map(u => endpoints(u, port)).concat(first)
     : [endpoints(first.http.replace(/^http:/, 'https:')), first]; // IP o puerto escrito: https y http en ese puerto
   for (const e of tries) {
     if (!e) continue;
