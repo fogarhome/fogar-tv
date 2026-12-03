@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { readJson, writeJson } = require('../core/json-store');
-const { ROLES, PERM_DEFAULT, ADMIN_PERMS, permSan } = require('./permissions');
+const { ROLES, PERM_DEFAULT, ADMIN_PERMS, permSan, isGateway } = require('./permissions');
 
 const sha = x => crypto.createHash('sha256').update(x).digest('hex');
 const cleanName = n => String(n || '').replace(/[^\p{L}\p{N} ._'-]/gu, '').trim().slice(0, 24);
@@ -54,7 +54,8 @@ function createAccess({ files, adminUrl, log, sessions, tv, now = Date.now }) {
   }
   const accessSave = () => writeJson(files.access, access, { pretty: true });
   /** @param {Device | null} dev */
-  const permsOf = dev => !dev || dev.role === 'admin' ? ADMIN_PERMS : { ...(access[dev.role] || access.guest), admin: false };
+  // el agente por el gateway (#480) es un miembro, pero con escenario (decisión de Sito); lo demás, lo que el admin ponga a los miembros
+  const permsOf = dev => !dev || dev.role === 'admin' ? ADMIN_PERMS : { ...(access[dev.role] || access.guest), admin: false, ...(isGateway(dev) && { stage: true }) };
   const guestExpiry = () => access.guestHours > 0 ? now() + access.guestHours * 3600e3 : null;
 
   function expire(d) {

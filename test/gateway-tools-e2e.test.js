@@ -31,13 +31,20 @@ async function call(tool, args) {
   return gw.toolResults.find(r => r.callId === callId).body;
 }
 
-test('por el gateway, rol de miembro: lo que la tele no deja a un miembro (presentaciones, por defecto) tampoco al agente', async () => {
+test('por el gateway, rol de miembro con escenario (solo el agente): presentar, actualizar, cerrar, avisos y actividades; no capturas ni ajustes del reposo', async () => {
   await until(() => gw.catalogs.length > 0, 'el catálogo');
-  // con permisos de admin (el token maestro) se intentaría poner la plantilla; un miembro, por defecto, no puede
-  assert.deepEqual(await call('tv_present', { kind: 'reminder', data: { title: 'Hola' } }), { ok: true, result: { error: 'Las presentaciones no están permitidas' } });
-  // la orden de un miembro igual que por la API con el token maestro sí sirve (abrir webs está permitido por defecto)
-  const r = await call('tv_idle', { op: 'get' });
-  assert.equal(r.ok, true);
+  // un miembro, por defecto, no tiene escenario; el agente por el gateway sí (decisión de Sito)
+  // aquí no hay Chrome: las que pintan acaban en `cdp`; lo que se comprueba es que no las frena el permiso
+  const stage = async (tool, args) => { const r = await call(tool, args); assert.ok(!/permiso|permitid/i.test(JSON.stringify(r)) && r.error !== 'not_allowed', `${tool}: ${JSON.stringify(r)}`); };
+  await stage('tv_present', { kind: 'reminder', data: { title: 'Hola' } });
+  await stage('tv_update', { data: { title: 'Adiós' } });
+  await stage('tv_toast', { title: 'Aviso' });
+  await stage('tv_activity', { op: 'set', id: 'x', title: 'Pasta', seconds: 60 });
+  await stage('tv_close', {});
+  // lo demás sigue como a un miembro: ni capturas ni ajustes del reposo; leer sí
+  assert.deepEqual(await call('tv_screenshot', {}), { ok: false, error: 'not_allowed' });
+  assert.deepEqual(await call('tv_idle', { op: 'set', mode: 'night' }), { ok: false, error: 'not_allowed' });
+  assert.equal((await call('tv_idle', { op: 'get' })).ok, true);
   assert.equal((await call('tv_state', {})).ok, true);
 });
 
