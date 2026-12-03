@@ -203,6 +203,24 @@ test('órdenes: «seguir viendo» e historial no son para invitados', async () =
   assert.ok((await cmds.dispatch({ t: 'netflix', op: 'watching' }, { dev: member })).items);
 });
 
+test('órdenes: `pid` (el perfil de otra persona) solo vale desde el gateway; el mando, la API o el MCP no lo pueden pedir', async () => {
+  const { GATEWAY_DEV } = require(path.join(__dirname, '..', '..', 'remote', 'src', 'auth', 'permissions'));
+  const nf = createNetflix({ cdp: { call: async () => ({}), pages: new Map(), targetId: null, show: async () => {}, newTab: async () => 'X' }, cfg: {}, store: memStore() });
+  const { w } = rig({ read: async (tab, o) => ({ profile: o.guid, items: o.guid === 'GC' ? [{ ...ITEMS[0], title: 'Lo de Carmen' }] : ITEMS, history: HISTORY, warn: [] }) });
+  await w.refresh();
+  nf.extend(w.ops);
+  const P = { member: { web: true }, admin: { web: true, admin: true } };
+  const cmds = createCommands({ permsOf: dev => (dev ? P[dev.role] : P.admin) });
+  cmds.register(nf.commands);
+  for (const dev of [null, { id: 'abcd1234', role: 'member' }, { id: 'gateway', role: 'member', name: 'Fogar' }]) {
+    assert.equal((await cmds.dispatch({ t: 'netflix', op: 'watching', pid: 'netflix:gc' }, { dev })).profile, 'Alfonso', JSON.stringify(dev));
+  }
+  assert.equal((await cmds.dispatch({ t: 'netflix', op: 'watching', pid: 'netflix:gc' }, { dev: GATEWAY_DEV })).profile, 'Carmen');
+  // y el gateway, como un invitado, no elige ni cambia el perfil
+  assert.match((await cmds.dispatch({ t: 'netflix', op: 'setprofile', profile: 'Carmen' }, { dev: GATEWAY_DEV })).error, /perfil/);
+  assert.match((await cmds.dispatch({ t: 'netflix', op: 'play', title: 'x', profile: 'Carmen' }, { dev: GATEWAY_DEV })).error, /perfil/);
+});
+
 test('tarjetas para la conversación: la lista de lo que se ve y la del título que se va a poner, con direcciones enteras', async () => {
   const { w } = rig();
   assert.equal(w.media('list'), null, 'sin datos, nada');

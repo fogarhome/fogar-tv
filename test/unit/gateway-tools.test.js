@@ -122,12 +122,19 @@ test('personal action uses audience profile, not default (ni el que diga el agen
   assert.equal(r.sent[1].profile, undefined);
 });
 
-test('play without profile uses default; con perfil nombrado, ese (no es personal)', async () => {
+test('play/search/open por el gateway: el perfil por defecto; el `profile` que diga el agente no cuenta (como a invitados)', async () => {
   const r = rig();
   await r.call('tv_netflix', { action: 'play', title: 'Suits' }, { kind: 'person', user_id: 'u1', profile: 'netflix:gc' });
   assert.deepEqual(r.sent[0], { t: 'netflix', op: 'play', title: 'Suits', query: 'Suits', id: undefined, profile: undefined });
-  await r.call('tv_netflix', { action: 'open', profile: 'Carmen' });
-  assert.equal(r.sent[1].profile, 'Carmen');
+  for (const action of ['open', 'play', 'search']) await r.call('tv_netflix', { action, title: 'Suits', profile: 'Carmen' });
+  assert.deepEqual(r.sent.slice(1).map(m => m.profile), [undefined, undefined, undefined]);
+});
+
+test('set_default_profile por el gateway: not_allowed, sin tocar Netflix', async () => {
+  const r = rig();
+  await r.call('tv_netflix', { action: 'set_default_profile', profile: 'Carmen' });
+  assert.deepEqual(r.posted, [['c1', { ok: false, error: 'not_allowed' }]]);
+  assert.deepEqual(r.sent, []);
 });
 
 test('tv_open por el gateway: solo webs públicas; nada de la red de casa, la propia tele ni otros esquemas', async () => {

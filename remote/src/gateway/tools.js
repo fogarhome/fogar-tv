@@ -54,6 +54,8 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [] }
       if (selfHosts.has(host) || !publicHost(host)) return 'not_allowed';
       a.url = u;   // se abre justo lo comprobado
     },
+    // como a un invitado: el perfil es el de por defecto (o, en lo personal, el enlazado de quien pregunta); nunca lo elige el agente
+    tv_netflix: a => { if (a.action === 'set_default_profile') return 'not_allowed'; delete a.profile; },
     // las diapositivas con `html` lo meten tal cual en la página (innerHTML): por el gateway, solo texto e imágenes
     tv_present: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),
     tv_update: a => (slidesWithHtml(a.data) ? 'invalid_args' : undefined),

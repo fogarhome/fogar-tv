@@ -7,6 +7,8 @@
 // no puede volver a sonar (los avances del inicio) hasta que se vuelva a enseñar.
 // Perfil: el elegido en el mando (netflix.json) o el de la config (TV_NETFLIX_PROFILE); una petición puede pedir otro.
 
+const { isGateway } = require('../auth/permissions');
+
 const ORIGIN = 'https://www.netflix.com';
 /** @param {string} u */
 const isNetflix = u => { try { return /(^|\.)netflix\.com$/.test(new URL(u).hostname); } catch { return false; } };
@@ -332,10 +334,12 @@ module.exports = function createNetflix({ cdp, cfg, store, log = () => {}, wait 
       perm: (m, P, ctx) => {
         const guest = !!(ctx.dev && ctx.dev.role === 'guest');
         if (!P.web) return 'Abrir webs no está permitido';
-        if (guest && (m.op === 'setprofile' || m.profile)) return 'Los invitados no pueden elegir el perfil';
+        if ((guest || isGateway(ctx.dev)) && (m.op === 'setprofile' || m.profile)) return 'Los invitados no pueden elegir el perfil';
         if (guest && PRIVATE.has(m.op)) return 'Lo que se ve en Netflix es privado';   // historial y «seguir viendo» del dueño
         return null;
       },
+      // `pid` (leer el perfil de otra persona) es solo del agente por el gateway, que lo saca de quién pregunta
+      clamp: (m, P, ctx) => (m.pid !== undefined && !isGateway(ctx.dev) ? { ...m, pid: undefined } : m),
       run: m => run(m),
     }],
   };
