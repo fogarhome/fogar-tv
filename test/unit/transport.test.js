@@ -49,9 +49,9 @@ test('escucha solo en bucle local, red privada y Tailscale', () => {
   const v4 = address => ({ family: 'IPv4', internal: false, address });
   const got = bindAddrs({
     lo: [{ family: 'IPv4', internal: true, address: '127.0.0.1' }], eth0: [v4('192.168.1.50'), v4('8.8.8.8')],
-    tailscale0: [v4('100.109.57.116')], docker0: [v4('172.17.0.1')], wg0: [v4('172.40.0.1'), { family: 'IPv6', internal: false, address: 'fe80::1' }],
+    tailscale0: [v4('100.64.0.22')], docker0: [v4('172.17.0.1')], wg0: [v4('172.40.0.1'), { family: 'IPv6', internal: false, address: 'fe80::1' }],
   });
-  assert.deepEqual(got, ['127.0.0.1', '192.168.1.50', '100.109.57.116']);
+  assert.deepEqual(got, ['127.0.0.1', '192.168.1.50', '100.64.0.22']);
 });
 
 test('estado de la tele: varios cambios seguidos, un solo mensaje', async () => {

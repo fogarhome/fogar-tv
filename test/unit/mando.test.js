@@ -144,7 +144,7 @@ test('mando: salto a https para la voz (core/secure.js): solo desde http fuera d
     const at = u => { const x = new URL(u); return { protocol: x.protocol, hostname: x.hostname, origin: x.origin, pathname: x.pathname, search: x.search, hash: x.hash }; };
     const S = 'https://tele.example.ts.net:8443';
     assert.equal(secureTarget(at('http://mando.local/'), S, 'abc123abc123abc123'), S + '/#t=abc123abc123abc123');
-    assert.equal(secureTarget(at('http://192.168.1.19:8787/?x=1#admin=ABCDEF'), S, ''), S + '/?x=1#admin=ABCDEF', 'conserva ruta, consulta y el código de admin');
+    assert.equal(secureTarget(at('http://192.168.1.50:8787/?x=1#admin=ABCDEF'), S, ''), S + '/?x=1#admin=ABCDEF', 'conserva ruta, consulta y el código de admin');
     assert.equal(secureTarget(at('http://mando.local/#admin=ABCDEF'), S, 'tok0tok0tok0tok0'), S + '/#admin=ABCDEF&t=tok0tok0tok0tok0');
     for (const u of ['http://127.0.0.1:8787/', 'http://localhost:8787/', 'http://[::1]:8787/', S + '/', 'https://otro.example/'])
       assert.equal(secureTarget(at(u), S, 'tok0tok0tok0tok0'), '', u);
