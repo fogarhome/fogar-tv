@@ -47,9 +47,16 @@ test('catalog has 27 tv_* tools and netflix profiles, dentro de los límites del
   assert.ok(nfx.properties.action.enum.includes('play_last'));
 });
 
-test('tv_admin_link sale con confirm (el gateway nunca se la ofrece al agente); las demás, no', () => {
+test('salen con confirm (el gateway nunca se las ofrece al agente) las que un miembro no puede usar; las demás, no', () => {
   const c = rig().tools.buildCatalog();
-  assert.deepEqual(c.tools.filter(t => t.confirm).map(t => t.name), ['tv_admin_link']);
+  assert.deepEqual(c.tools.filter(t => t.confirm).map(t => t.name).sort(), ['tv_admin_link', 'tv_screenshot']);
+});
+
+test('tv_screenshot por el gateway: not_allowed, sin pedir la captura', async () => {
+  const r = rig();
+  await r.call('tv_screenshot', {});
+  assert.deepEqual(r.posted, [['c1', { ok: false, error: 'not_allowed' }]]);
+  assert.deepEqual(r.sent, []);
 });
 
 test('una herramienta confirm que llegase igualmente (gateway con fallo) no se ejecuta: not_allowed', async () => {

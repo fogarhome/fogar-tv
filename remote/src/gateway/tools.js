@@ -2,8 +2,8 @@
 // @ts-check
 // Las herramientas `tv_*` que la tele ofrece al agente por el Fogar Gateway (#480; docs del gateway: client-protocol.md §19).
 // buildCatalog(): el cuerpo de PUT /tools/catalog (familia `tv`, esquemas JSON Schema 2020-12 sacados de zod, perfiles).
-// dispatch(ev, post): atiende un `tool_call` en proceso (las mismas órdenes que el mando, con permisos de admin como el MCP;
-// nunca por la API HTTP :8787) y contesta con post(call_id, {ok: true, result} | {ok: false, error: código}).
+// dispatch(ev, post): atiende un `tool_call` en proceso (las mismas órdenes que el mando, con los permisos de un miembro de
+// la casa, no los de admin del MCP: ver GATEWAY_DEV en src/auth/permissions.js; nunca por la API HTTP :8787) y contesta con post(call_id, {ok: true, result} | {ok: false, error: código}).
 // Los argumentos y los resultados no van nunca al log: solo el nombre de la herramienta y códigos.
 const { z } = require('zod/v4');
 const { defineTools } = require('../tools/definitions');

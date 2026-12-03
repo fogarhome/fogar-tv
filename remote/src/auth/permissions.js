@@ -29,6 +29,11 @@ function permSan(p = {}, base = PERM_DEFAULT) {
   return o;
 }
 
+// el agente por el Fogar Gateway (#480): un miembro de la casa (decisión de Sito), con las reglas que el admin ponga a los
+// miembros. No es un dispositivo emparejado (los ids de esos son hex de 8): se reconoce por identidad, no por campos
+const GATEWAY_DEV = Object.freeze({ id: 'gateway', role: /** @type {Role} */ ('member'), name: 'Fogar' });
+const isGateway = (/** @type {any} */ dev) => dev === GATEWAY_DEV;
+
 const NOPE = (/** @type {string} */ t) => ({ error: t || 'No tienes permiso para esto' });
 
 /**
@@ -60,4 +65,4 @@ function check(perm, m, P, ctx) {
   return err === null || err === undefined ? null : NOPE(err);
 }
 
-module.exports = { ROLES, PERM_DEFAULT, ADMIN_PERMS, POLICIES, permSan, check, NOPE };
+module.exports = { ROLES, PERM_DEFAULT, ADMIN_PERMS, POLICIES, GATEWAY_DEV, isGateway, permSan, check, NOPE };

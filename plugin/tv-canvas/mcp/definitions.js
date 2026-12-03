@@ -164,7 +164,8 @@ function defineTools(z) {
       shape: { x: z.number(), y: z.number() }, run: ({ x, y }, io) => io.cmd({ t: 'click', x, y }), text: () => 'Clicked',
     },
     {
-      name: 'tv_screenshot', image: true, description: 'Take a screenshot of what the TV browser is showing (DRM video frames may appear black).',
+      // solo admin (adminQuiet) y el agente del gateway es miembro: nunca podría, así que ni se le ofrece (confirm)
+      name: 'tv_screenshot', image: true, confirm: true, description: 'Take a screenshot of what the TV browser is showing (DRM video frames may appear black).',
       shape: { width: z.number().int().min(320).max(1920).optional() },
       run: ({ width }, io) => io.cmd({ t: 'shot', w: width || 960 }),
     },

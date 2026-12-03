@@ -17,6 +17,7 @@ const { createTvState } = require('./src/core/tv-state');
 const { createRateLimiter } = require('./src/auth/ratelimit');
 const { createAccess } = require('./src/auth/access');
 const createAccessCommands = require('./src/auth/commands');
+const { GATEWAY_DEV } = require('./src/auth/permissions');
 const createPairRoutes = require('./src/auth/pair-http');
 const { createCdp } = require('./src/tv/cdp');
 const { createPointer, createAudio, createPairScreen } = require('./src/tv/devices');
@@ -218,9 +219,10 @@ const idle = createIdle({
 // Fogar Gateway (voz): la conexión (src/gateway/link.js) guarda a qué gateway y con qué clave (gateway.json) y si funciona;
 // sin dirección o sin clave todo se comporta como un Gateway caído
 // Herramientas para el agente (#480): la tele declara sus tv_* al gateway al abrir /events y atiende cada llamada en proceso,
-// con las mismas órdenes y permisos que el MCP (token maestro: admin) y lo mismo que da su API (/api/state, /api/events)
+// con las mismas órdenes que el MCP pero los permisos de un miembro de la casa (GATEWAY_DEV; decisión de Sito: no el token
+// maestro) y lo mismo que da su API (/api/state, /api/events)
 const gwTools = createGatewayTools({ log,
-  io: { cmd: m => run(m, null), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
+  io: { cmd: m => run(m, null, { dev: GATEWAY_DEV }), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
     events: async since => ({ last: stage.lastEvent(), events: stage.events.filter(e => e.n > since), stage: stage.stage.kind, data: stage.stage.data }) },
   profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
 const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR, 'gateway.json')),
@@ -294,7 +296,7 @@ const screen = tele ? (/** @type {any[]} */ l) => tele.withScreen(l, createTele.
 for (const list of [talk.commands, gateway.commands, netflixCommands, youtube.commands, stage.commands, keyboard.commands, control.commands, spotify.commands, idle.commands, missed.commands,
   createAccessCommands({ acc, meOf }), tv.commands, ...(tele ? [tele.commands] : [])]) commands.register(screen(list));
 
-/** Una orden del mando (sock), de la API o del MCP (ctx.dev), con los permisos de su dispositivo. */
+/** Una orden del mando (sock), de la API o del MCP (ctx.dev), o del agente por el gateway (GATEWAY_DEV), con los permisos de su dispositivo. */
 async function run(m, sock, ctx = {}) {
   if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
   const dev = sock ? devOf(sock) : ctx.dev || null;
