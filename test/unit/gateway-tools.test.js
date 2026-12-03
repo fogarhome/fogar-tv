@@ -52,6 +52,13 @@ test('tv_admin_link sale con confirm (el gateway nunca se la ofrece al agente); 
   assert.deepEqual(c.tools.filter(t => t.confirm).map(t => t.name), ['tv_admin_link']);
 });
 
+test('una herramienta confirm que llegase igualmente (gateway con fallo) no se ejecuta: not_allowed', async () => {
+  const r = rig();
+  await r.call('tv_admin_link', {});
+  assert.deepEqual(r.posted, [['c1', { ok: false, error: 'not_allowed' }]]);
+  assert.deepEqual(r.sent, [], 'no se crea ningún enlace de administrador');
+});
+
 test('perfiles: solo los que cumplen el formato del gateway, como mucho 32', () => {
   const ps = [{ id: 'netflix:ok', label: 'Netflix · Ok' }, { id: 'Netflix:MAL', label: 'x' }, { id: 'netflix:sin-label', label: '' },
     ...Array.from({ length: 40 }, (_, i) => ({ id: 'netflix:p' + i, label: 'P' + i }))];

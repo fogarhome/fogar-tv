@@ -42,6 +42,7 @@ function createGatewayTools({ io, profiles = () => [], log }) {
     const d = byName.get(ev.tool);
     let res;
     if (!d) res = { ok: false, error: 'unknown_tool' };
+    else if (d.confirm) res = { ok: false, error: 'not_allowed' };   // el gateway nunca las manda; si llegase una, tampoco aquí
     else {
       const p = d.schema.safeParse(ev.args ?? {});
       if (!p.success) res = { ok: false, error: 'invalid_args' };
