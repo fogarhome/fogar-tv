@@ -38,4 +38,11 @@ test('por el gateway, rol de miembro: lo que la tele no deja a un miembro (prese
   // la orden de un miembro igual que por la API con el token maestro sí sirve (abrir webs está permitido por defecto)
   const r = await call('tv_idle', { op: 'get' });
   assert.equal(r.ok, true);
+  assert.equal((await call('tv_state', {})).ok, true);
+});
+
+test('con TV_DEBUG, una orden del agente va al registro solo con su tipo, nunca con sus argumentos', async () => {
+  await call('tv_type', { text: 'texto-privado-del-agente' });
+  await until(() => /cmd .*"t":"text"/.test(s.logs()), 'la línea de depuración');
+  assert.ok(!s.logs().includes('texto-privado-del-agente'), 'los argumentos no van al registro');
 });

@@ -220,9 +220,9 @@ const idle = createIdle({
 // sin dirección o sin clave todo se comporta como un Gateway caído
 // Herramientas para el agente (#480): la tele declara sus tv_* al gateway al abrir /events y atiende cada llamada en proceso,
 // con las mismas órdenes que el MCP pero los permisos de un miembro de la casa (GATEWAY_DEV; decisión de Sito: no el token
-// maestro) y lo mismo que da su API (/api/state, /api/events)
+// maestro) y lo mismo que da su API (/api/state, /api/events). quiet: sus argumentos no van al registro (TV_DEBUG)
 const gwTools = createGatewayTools({ log,
-  io: { cmd: m => run(m, null, { dev: GATEWAY_DEV }), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
+  io: { cmd: m => run(m, null, { dev: GATEWAY_DEV, quiet: true }), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
     events: async since => ({ last: stage.lastEvent(), events: stage.events.filter(e => e.n > since), stage: stage.stage.kind, data: stage.stage.data }) },
   profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
 const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR, 'gateway.json')),
@@ -301,7 +301,7 @@ async function run(m, sock, ctx = {}) {
   if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
   const dev = sock ? devOf(sock) : ctx.dev || null;
   if (sock && sock.devId && !dev) return { error: 'acceso retirado' };
-  return commands.dispatch(m, { dev, ws: sock });
+  return commands.dispatch(m, { dev, ws: sock, quiet: !!ctx.quiet });
 }
 
 // ───────────────────────── transporte: HTTP (rutas + estáticos) y WebSocket
