@@ -5,7 +5,10 @@
 // dispatch(ev, post): atiende un `tool_call` en proceso (las mismas órdenes que el mando, con los permisos de un miembro de
 // la casa, no los de admin del MCP: ver GATEWAY_DEV en src/auth/permissions.js; nunca por la API HTTP :8787) y contesta con
 // post(call_id, {ok: true, result} | {ok: false, error: código}).
-// Los argumentos y los resultados no van nunca al log: solo el nombre de la herramienta y códigos.
+// Errores: {ok: false, error} solo lleva códigos ([a-z_], los que el gateway acepta y el agente sabe tratar: not_allowed,
+// personal_data, invalid_args…). Un error escrito para la persona («No encuentro X en Netflix», «Las presentaciones no
+// están permitidas») va como {ok: true, result: {error}}: así el agente recibe el texto y se lo puede contar tal cual.
+// Los argumentos y los resultados no van nunca al log: solo el nombre de la herramienta (el del catálogo) y códigos.
 const net = require('node:net');
 const { z } = require('zod/v4');
 const { defineTools } = require('../tools/definitions');
@@ -115,11 +118,12 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [] }
         }
       }
     }
+    const name = d ? d.name : '(desconocida)';   // nunca ev.tool: lo manda el gateway tal cual
     try {
       const r = await post(ev.callId, res);
       const status = r && typeof r === 'object' ? r.status : r;
-      if (typeof status === 'number' && (status < 200 || status >= 300)) log.warn(`tools: el gateway no recogió la respuesta de ${ev.tool} (HTTP ${status})`);
-    } catch (e) { log.warn(`tools: no se pudo mandar la respuesta de ${ev.tool} (${e instanceof Error ? e.name : typeof e})`); }
+      if (typeof status === 'number' && (status < 200 || status >= 300)) log.warn(`tools: el gateway no recogió la respuesta de ${name} (HTTP ${status})`);
+    } catch (e) { log.warn(`tools: no se pudo mandar la respuesta de ${name} (${e instanceof Error ? e.name : typeof e})`); }
   }
 
   return { buildCatalog, dispatch };

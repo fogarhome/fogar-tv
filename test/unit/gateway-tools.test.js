@@ -219,6 +219,14 @@ test('errores de la tele: un código va como error; un texto para la persona, de
   assert.deepEqual(r.last(), ['c1', { ok: true, result: { error: 'No encuentro «X» en Netflix' } }]);
 });
 
+test('el registro solo lleva nombres de herramienta del catálogo, nunca el `tool` que mande el gateway tal cual', async () => {
+  const r = rig();
+  await r.tools.dispatch({ type: 'tool_call', callId: 'c1', tool: 'tv_x mi-dato-privado', args: {}, audience: null }, async () => { throw new Error('x'); });
+  await r.tools.dispatch({ type: 'tool_call', callId: 'c2', tool: 'otro-dato-privado', args: {}, audience: null }, async () => 500);
+  assert.equal(r.logs.length, 2);
+  for (const l of r.logs) assert.ok(!/privado/.test(l), l);
+});
+
 test('si el POST del resultado falla, se apunta sin datos y no rompe nada', async () => {
   const r = rig();
   await r.tools.dispatch({ type: 'tool_call', callId: 'c1', tool: 'tv_type', args: { text: 'hola privado' }, audience: { kind: 'household' } },
