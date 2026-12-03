@@ -4,12 +4,15 @@
 // Orden: la dirección escrita a mano (si la hay, es la única: si no responde, no se busca otra); si no, este equipo
 // (127.0.0.1 y el puerto, sin barrer otros); si no, los equipos en línea de la tailnet, en paralelo y con un plazo corto.
 const { execFile } = require('node:child_process');
+const { isIP } = require('node:net');
 
 const PORT = 8004;
+const TLS_PORT = 8443; // `tailscale serve` cuando el 443 está ocupado
 
 /**
  * Lo que escribe una persona → las dos direcciones del gateway. Vale «green-house», «green-house:8004»,
- * «http://green-house:8004» o «ws://green-house:8004/ws/stream». null si no es una dirección.
+ * «http://green-house:8004» o «ws://green-house:8004/ws/stream». Con https/wss sin puerto es el 443 (`tailscale serve`),
+ * no el 8004. null si no es una dirección.
  * @param {string} input @param {number} [port]
  * @returns {{ http: string, ws: string, host: string } | null}
  */
@@ -22,7 +25,8 @@ function endpoints(input, port = PORT) {
   if (!['http:', 'https:', 'ws:', 'wss:'].includes(u.protocol) || !u.hostname) return null;
   const tls = u.protocol === 'https:' || u.protocol === 'wss:';
   const host = u.hostname.includes(':') ? `[${u.hostname}]` : u.hostname;
-  const hp = `${host}:${u.port || port}`;
+  const p = u.port || (tls ? '' : port); // `URL` borra un :443 explícito: también es el 443
+  const hp = p ? `${host}:${p}` : host;
   return { http: `${tls ? 'https' : 'http'}://${hp}`, ws: `${tls ? 'wss' : 'ws'}://${hp}/ws/stream`, host: u.hostname };
 }
 
@@ -31,8 +35,9 @@ const isLoopback = host => host === 'localhost' || host === '127.0.0.1' || host 
 
 /**
  * ¿Hay un Fogar ahí? Un equipo sin esquema que no es este se prueba por https y, si no, por http (en la tailnet el
- * gateway puede servir https, y entonces http plano contesta 400); con esquema, solo como se escribió. Cada intento
- * con su plazo. @param {string} input @param {{ port?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} [o]
+ * gateway puede servir https, y entonces http plano contesta 400); con esquema, solo como se escribió. Un nombre sin
+ * puerto (ni IP: el certificado de ts.net no vale para una IP) sigue el orden de docs/client-protocol.md: https 443,
+ * https 8443, https en `port` (gateway 5.1) y http en `port`. Cada intento con su plazo. @param {string} input @param {{ port?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} [o]
  * @returns {Promise<{ http: string, ws: string, host: string, name: string, version: string, pairing: any } | null>}
  */
 async function probe(input, { port = PORT, timeoutMs = 1500, fetchImpl = fetch } = {}) {
@@ -40,7 +45,11 @@ async function probe(input, { port = PORT, timeoutMs = 1500, fetchImpl = fetch }
   const first = endpoints(raw, port);
   if (!first) return null;
   const bare = !/^[a-z]+:\/\//i.test(raw);
-  const tries = bare && !isLoopback(first.host) ? [endpoints('https://' + raw, port), first] : [first];
+  const named = !isLoopback(first.host) && !isIP(first.host.replace(/^\[|\]$/g, ''));
+  const noPort = !new URL('http://' + raw).port;
+  const tries = !bare || isLoopback(first.host) ? [first]
+    : named && noPort ? [`https://${first.host}`, `https://${first.host}:${TLS_PORT}`, `https://${first.host}:${port}`].map(u => endpoints(u, port)).concat(first)
+    : [endpoints(first.http.replace(/^http:/, 'https:')), first]; // IP o puerto escrito: https y http en ese puerto
   for (const e of tries) {
     if (!e) continue;
     try {
