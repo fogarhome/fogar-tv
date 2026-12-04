@@ -48,7 +48,7 @@ Los fotogramas de vídeo con DRM salen negros en las capturas; es normal. Si la 
   - `reminder`: `{title, text?, time?, icon?}`; usa `seconds` para que se cierre solo.
   - `slides`: `{title?, autoplay?, slides:[{kicker?,title?,subtitle?,bullets?,big?,image?,html?}]}`.
 - `tv_update` cambia los datos en vivo (sin recargar, con animación): marcar una tarea, cambiar de diapositiva con `{index}`.
-- `tv_show_html`: tu propia página a pantalla completa (≈1280×720 px, fondo oscuro, letra grande, legible desde el sofá). Disponible `tv.onData(fn)`, `tv.emit(nombre, obj)`, `tv.close()`. Solo recursos https; no puede llamar a otros servicios.
+- `tv_show_html`: tu propia página a pantalla completa (≈1280×720 px, fondo oscuro, letra grande, legible desde el sofá). Disponible `tv.onData(fn)`, `tv.emit(nombre, obj)`, `tv.close()`. Solo recursos https; `fetch` solo llega a la propia tele, pero las imágenes y los scripts se cargan de cualquier servidor: nunca metas datos privados.
 - `tv_events` lee lo que ocurre en la tele (tareas marcadas, diapositivas). `tv_close` vuelve a lo anterior.
 
 ## Reposo y Live Activities

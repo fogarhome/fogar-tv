@@ -276,3 +276,77 @@ test('un stream que acaba bien antes de longMs sigue esperando el retry (I1)', a
     assert.ok(gap >= 250, `espera ${gap} ms (≥ el suelo)`);
   } finally { c.stop(); await f.stop(); }
 });
+
+// ───────── herramientas para el agente (#480): catálogo al abrir y tool_call → POST del resultado
+
+/** Gateway de mentira: /events con `stream(res, n)` (n = nº de stream), y apunta los PUT del catálogo y los POST de resultados. */
+async function toolsGateway(stream, { putStatus = 200 } = {}) {
+  const g = { puts: [], posts: [], streams: 0 };
+  const f = await server((req, res) => {
+    let b = ''; req.on('data', d => { b += d; });
+    if (req.url === '/tools/catalog' && req.method === 'PUT') return req.on('end', () => { g.puts.push({ auth: req.headers.authorization, body: JSON.parse(b) }); res.writeHead(putStatus); res.end('{"warnings":[]}'); });
+    if (req.url.startsWith('/tools/calls/') && req.method === 'POST') return req.on('end', () => { g.posts.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(b) }); res.writeHead(204); res.end(); });
+    head(res); stream(res, ++f.streams);
+  });
+  return Object.assign(f, g);
+}
+const CATALOG = { family: 'tv', tools: [], profiles: [] };
+
+test('al abrir /events (tras ready) declara el catálogo con PUT /tools/catalog', async () => {
+  const f = await toolsGateway(res => res.write(sse('ready', {}, 1)));
+  const { c } = mk(f, { tools: { buildCatalog: () => CATALOG, dispatch: async () => {} } });
+  try {
+    c.start();
+    await until(() => f.puts.length >= 1);
+    assert.deepEqual(f.puts[0], { auth: `Bearer ${KEY}`, body: CATALOG });
+  } finally { c.stop(); await f.stop(); }
+});
+
+test('catalog re-sent on every ready: también en el corte normal de ~25 s (un gateway reiniciado lo ha perdido)', async () => {
+  // un stream que acaba y se reabre al momento: cada ready lo vuelve a declarar, sin fiarse de la gracia del gateway
+  const quick = await toolsGateway((res, n) => { res.write(sse('ready', {}, n)); if (n < 3) res.end(); });
+  const a = mk(quick, { retryMs: 10, tools: { buildCatalog: () => CATALOG, dispatch: async () => {} } });
+  try {
+    a.c.start();
+    await until(() => quick.puts.length >= 3);
+    assert.deepEqual(quick.puts.map(p => p.body), [CATALOG, CATALOG, CATALOG]);
+  } finally { a.c.stop(); await quick.stop(); }
+  // y si el catálogo cambió (un perfil nuevo), en el siguiente ready va el nuevo
+  let profiles = [];
+  const open = [];
+  const changed = await toolsGateway((res, n) => { res.write(sse('ready', {}, n)); open.push(res); });
+  const d = mk(changed, { retryMs: 10, tools: { buildCatalog: () => ({ ...CATALOG, profiles }), dispatch: async () => {} } });
+  try {
+    d.c.start();
+    await until(() => changed.puts.length >= 1);
+    profiles = [{ id: 'netflix:x', label: 'X' }];
+    open[0].end();
+    await until(() => changed.puts.length >= 2);
+    assert.deepEqual(changed.puts[1].body.profiles, profiles);
+  } finally { d.c.stop(); await changed.stop(); }
+});
+
+test('un PUT rechazado se reintenta en el siguiente ready y se apunta una vez, sin datos', async () => {
+  const f = await toolsGateway((res, n) => { res.write(sse('ready', {}, n)); if (n < 3) res.end(); }, { putStatus: 403 });
+  const { c, logs } = mk(f, { retryMs: 10, tools: { buildCatalog: () => CATALOG, dispatch: async () => {} } });
+  try {
+    c.start();
+    await until(() => f.puts.length >= 3);
+    assert.equal(logs.filter(l => /catálogo/.test(l.join(' '))).length, 1);
+  } finally { c.stop(); await f.stop(); }
+});
+
+test('tool_call (con call_id) va a dispatch, que contesta con POST /tools/calls/{call_id}; no se reenvía a los oyentes', async () => {
+  const ev = { type: 'tool_call', call_id: 'abc123', tool: 'tv_power', args: { state: 'on' }, audience: { kind: 'person', user_id: 'u1', profile: 'netflix:x' }, conversation: 'c1', deadline_ms: 99 };
+  const f = await toolsGateway(res => { res.write(sse('ready', {}, 1)); res.write(sse('tool_call', ev)); });
+  const seen = [];
+  const tools = { buildCatalog: () => CATALOG, dispatch: async (e, post) => { seen.push(e); await post(e.callId, { ok: true, result: { ok: 1 } }); } };
+  const { c, got } = mk(f, { tools });
+  try {
+    c.start();
+    await until(() => f.posts.length >= 1);
+    assert.deepEqual(seen, [{ type: 'tool_call', callId: 'abc123', tool: 'tv_power', args: { state: 'on' }, audience: { kind: 'person', user_id: 'u1', profile: 'netflix:x' }, conversation: 'c1', deadlineMs: 99 }]);
+    assert.deepEqual(f.posts[0], { url: '/tools/calls/abc123', auth: `Bearer ${KEY}`, body: { ok: true, result: { ok: 1 } } });
+    assert.deepEqual(got.map(e => e.type), ['ready']);
+  } finally { c.stop(); await f.stop(); }
+});

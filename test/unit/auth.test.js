@@ -93,6 +93,18 @@ function setup({ admins = 1, tvReady = true, t0 = 1_000_000 } = {}) {
   return { dir, files, ev, make, tick: ms => { now += ms; }, done: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
+test('acceso: el agente del gateway es miembro + escenario; un miembro de verdad, no', () => {
+  const { GATEWAY_DEV } = require(path.join(R, 'auth', 'permissions'));
+  const s = setup(); const a = s.make();
+  const m = a.devices.newDevice('Ana', 'member');
+  assert.equal(a.permsOf(a.tokenDev(m.token)).stage, false);
+  assert.equal(a.permsOf({ ...GATEWAY_DEV }).stage, false, 'solo la identidad, no un dispositivo que se le parezca');
+  const g = a.permsOf(GATEWAY_DEV);
+  assert.deepEqual(g, { ...a.permsOf(a.tokenDev(m.token)), stage: true });
+  assert.equal(g.admin, false);
+  s.done();
+});
+
 test('acceso: token maestro creado con 0600 y comparación segura', () => {
   const s = setup(); const a = s.make();
   const t = a.masterToken();

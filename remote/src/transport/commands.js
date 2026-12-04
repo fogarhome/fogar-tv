@@ -32,9 +32,9 @@ function createCommands({ permsOf, onUse = () => {}, log = { debug() {} } }) {
 
   /**
    * @param {any} m
-   * @param {{ dev?: any, ws?: any }} [where]
+   * @param {{ dev?: any, ws?: any, quiet?: boolean }} [where]  quiet: al registro solo el tipo (órdenes del agente por el gateway)
    */
-  async function dispatch(m, { dev = null, ws } = {}) {
+  async function dispatch(m, { dev = null, ws, quiet = false } = {}) {
     if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
     const c = reg.get(m.t);
     const P = permsOf(dev);
@@ -47,7 +47,7 @@ function createCommands({ permsOf, onUse = () => {}, log = { debug() {} } }) {
       if (m && m.error) return m;
     }
     // lo escrito en un campo (puede ser una contraseña) y lo preguntado al agente no va nunca al registro
-    log.debug('cmd', JSON.stringify(m.t === 'field' ? { ...m, value: `(${String(m.value ?? '').length} caracteres)` } : m.t === 'ask' ? { ...m, text: `(${String(m.text ?? '').length} caracteres)` } : m));
+    log.debug('cmd', JSON.stringify(quiet ? { t: m.t, ...(typeof m.op === 'string' ? { op: m.op } : {}) } : m.t === 'field' ? { ...m, value: `(${String(m.value ?? '').length} caracteres)` } : m.t === 'ask' ? { ...m, text: `(${String(m.text ?? '').length} caracteres)` } : m));
     if (!c || !c.quiet) onUse();
     if (!c) return { error: 'orden desconocida' };
     try { return await c.run(m, ctx); } catch (e) { return { error: e.message }; }

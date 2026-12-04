@@ -20,11 +20,13 @@ const { httpOf } = require('./discover');
 
 /**
  * @param {{ store: ReturnType<typeof import('./store').createGatewayStore>, envUrl?: string, envKey?: string, agent: string,
- *   log: { info: Function, warn: Function }, makeClient?: typeof createGatewayClient, makeEvents?: typeof createEventsClient, onChange?: (s: { status: LinkStatus, name: string }) => void }} o
+ *   log: { info: Function, warn: Function }, makeClient?: typeof createGatewayClient, makeEvents?: typeof createEventsClient, onChange?: (s: { status: LinkStatus, name: string }) => void,
+ *   tools?: import('./events').Tools | null }} o
+ *   tools: las herramientas que la tele ofrece al agente por /events (src/gateway/tools.js, #480)
  *   envUrl: TV_GATEWAY_URL (dirección escrita a mano en screen.env: manda sobre la guardada).
  *   envKey: TV_GATEWAY_KEY. shortcut: solo hasta que la tele se empareje con el gateway nuevo; después se quita.
  */
-function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeClient = createGatewayClient, makeEvents = createEventsClient, onChange = () => {} }) {
+function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeClient = createGatewayClient, makeEvents = createEventsClient, onChange = () => {}, tools = null }) {
   /** @type {ReturnType<typeof createGatewayClient> | null} */ let client = null;
   /** @type {LinkStatus} */ let status = 'checking';
   let key = '', name = '', fromStore = false, rejected = false, refused = false, incompatible = false;
@@ -51,7 +53,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     if (events) return;
     let base = '';
     try { base = httpOf(envUrl || store.load().url); } catch { return; }
-    const ev = makeEvents({ base, key, log });
+    const ev = makeEvents({ base, key, log, tools });
     ev.on(e => {
       if (ev !== events) return;
       // un cliente que se para solo (403, fallo del bucle) se suelta sin reabrir en el acto: el siguiente cambio de

@@ -210,7 +210,8 @@ const fmtMin = sec => { const m = Math.max(1, Math.round(sec / 60)); return m >=
 /**
  * @param {{
  *   cdp: { ready: boolean, bgTab: () => Promise<any> },
- *   netflix: { isActive: () => boolean, profileInfo: () => any, learn: (ps: Record<string, string>) => void, play: (m: any) => Promise<any>, last?: () => any },
+ *   netflix: { isActive: () => boolean, profileInfo: () => any, learn: (ps: Record<string, string>) => void, play: (m: any) => Promise<any>, last?: () => any,
+ *     profileIds?: () => { id: string, name: string, guid: string }[] },
  *   store: { load: () => any, save: (v: any) => void },
  *   log?: (s: string) => void, onChange?: () => void, now?: () => number, read?: typeof readAll, fetch?: typeof fetch,
  *   self?: string,
@@ -222,11 +223,15 @@ function createWatch({ cdp, netflix, store, log = () => {}, onChange = () => {},
   let data = { at: 0, profile: null, items: [], history: [], ...(store.load() || {}) };
   /** @type {Promise<any> | null} */ let busy = null;
   let soonT = null;
+  // la cookie de perfil es de todo Chrome: dos lecturas a la vez (la de siempre y la de otra persona) se pisarían el perfil
+  let chain = Promise.resolve();
+  /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+  const exclusive = fn => { const p = chain.then(fn); chain = p.then(() => {}, () => {}); return p; };
 
   /** Leer ahora (una sola lectura a la vez; si ya hay una, se espera a esa). */
   function refresh(why = '') {
     if (busy) return busy;
-    busy = (async () => {
+    busy = exclusive(async () => {
       if (!cdp.ready) return { error: 'la tele no está conectada' };
       if (netflix.isActive()) return { skipped: 'Netflix está delante' };        // ni con algo sonando ni a medias
       const w = await netflix.profileInfo();
@@ -244,7 +249,7 @@ function createWatch({ cdp, netflix, store, log = () => {}, onChange = () => {},
         onChange();
         return { ok: 1, items: r.items.length, history: r.history.length, ms: now() - t0, warn: r.warn };
       } finally { await tab.close(); }
-    })().then(r => { if (r && r.skipped) log(`netflix: lectura saltada${why ? ' (' + why + ')' : ''}: ${r.skipped}`); return r; })
+    }).then(r => { if (r && r.skipped) log(`netflix: lectura saltada${why ? ' (' + why + ')' : ''}: ${r.skipped}`); return r; })
       .catch(e => { log('netflix: no he podido leer «Seguir viendo»: ' + e.message); return { error: e.message }; })
       .finally(() => { busy = null; });
     return busy;
@@ -320,14 +325,56 @@ function createWatch({ cdp, netflix, store, log = () => {}, onChange = () => {},
     return { key: 'nfx-play-' + it.id, kind, items: [{ title: it.title, sub: sub(it), left: left(it), frac: frac(it), img: abs(it.story || it.card), still: it.ep ? abs(it.ep.still) : '' }] };
   }
 
-  // ───────── para el agente
+  // ───────── lo de otra persona (por el gateway, #480): su perfil, leído aparte; no pisa lo de por defecto (reposo, tarjetas)
+  /** @type {Map<string, typeof data>} */ const others = new Map();   // nombre del perfil → su lectura; solo en memoria
+  const OTHER_FRESH_MS = 3 * 3600e3;
+  /**
+   * Los datos del perfil `name`: los de siempre si es el que ya se leyó; si no, una lectura suya (de memoria si es reciente).
+   * Con Netflix delante no se lee otro perfil (cambiarlo cambiaría el de lo que se ve). @param {string} name @param {string} guid
+   * @returns {Promise<typeof data | { error: string }>}
+   */
+  async function forProfile(name, guid) {
+    if (data.profile && norm(data.profile) === norm(name)) return data;
+    const fresh = () => { const o = others.get(name); return o && now() - o.at < OTHER_FRESH_MS ? o : null; };
+    return fresh() || exclusive(async () => {
+      const o = fresh();   // otra pregunta por este perfil pudo leerlo mientras se esperaba el turno
+      if (o) return o;
+      if (!cdp.ready) return { error: 'la tele no está conectada' };
+      if (netflix.isActive()) return { error: 'Netflix está delante: ahora no puedo mirar otro perfil' };
+      const w = await netflix.profileInfo();
+      const canSwitch = !w.alive || w.tabGuid === guid;
+      const tab = await cdp.bgTab();
+      try {
+        const r = await read(tab, { name, guid, learn: netflix.learn, canSwitch });
+        const d = { at: now(), profile: name, items: r.items, history: r.history };
+        others.set(name, d);
+        return d;
+      } catch (e) { return { error: e instanceof Error ? e.message : String(e) }; } finally {
+        // la cookie de perfil es de todo Chrome: se deja en el de por defecto, el que espera lo demás (Netflix, el reposo)
+        if (canSwitch && w.guid && w.guid !== guid) await tab.go(ORIGIN + '/SwitchProfile?tkn=' + w.guid).catch(() => {});
+        await tab.close();
+      }
+    });
+  }
+  /** Lo personal de una orden: sin `pid` (mando, MCP), lo de siempre; con `pid` (el perfil enlazado de quien pregunta), el suyo.
+   *  @param {any} m @param {(d: typeof data, name: string | null) => any} fn */
+  async function personal(m, fn) {
+    if (!m || !m.pid) return fn(data, null);
+    const p = (netflix.profileIds ? netflix.profileIds() : []).find(x => x.id === m.pid);
+    if (!p) return { error: 'unknown_profile' };
+    const d = await forProfile(p.name, p.guid);
+    return 'error' in d ? d : fn(d, d === data ? null : p.name);
+  }
+
+  // ───────── para el agente (d: los datos de un perfil; por defecto, los de siempre)
   const epTxt = it => (it.ep ? `T${it.ep.s || '?'} E${it.ep.e || '?'}${it.ep.title ? ' «' + it.ep.title + '»' : ''}` : 'película');
+  const findIn = (d, q) => (d === data ? find(q) : d.items.find(i => q && q.title && norm(i.title) === norm(q.title)) || null);
   /** Lo que está a medias; con `title`, solo esa serie («¿por dónde voy de X?»). @param {string} [title] */
-  function watching(title) {
+  function watching(title, d = data) {
     const k = norm(title);
-    const list = k ? data.items.filter(it => norm(it.title).includes(k) || k.includes(norm(it.title))) : data.items;
+    const list = k ? d.items.filter(it => norm(it.title).includes(k) || k.includes(norm(it.title))) : d.items;
     return {
-      at: data.at ? new Date(data.at).toISOString() : null, profile: data.profile,
+      at: d.at ? new Date(d.at).toISOString() : null, profile: d.profile,
       ...(k && !list.length ? { note: 'No está en «seguir viendo»: mira history' } : {}),
       items: list.map(it => ({
         title: it.title, id: it.id, kind: it.kind, where: epTxt(it),
@@ -337,25 +384,26 @@ function createWatch({ cdp, netflix, store, log = () => {}, onChange = () => {},
     };
   }
   /** Lo visto por días y por serie (lo más reciente primero). */
-  function history() {
+  function history(d = data) {
     const days = [];
-    for (const h of data.history) {
+    for (const h of d.history) {
       let d = days.find(x => x.day === h.day);
       if (!d) days.push(d = { day: h.day, seen: [] });
       d.seen.push(h.season ? `${h.title} · ${h.season} · «${h.episode}»` : h.title);
     }
     const count = {};
-    for (const h of data.history) count[h.title] = (count[h.title] || 0) + 1;
+    for (const h of d.history) count[h.title] = (count[h.title] || 0) + 1;
     const often = Object.entries(count).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([title, n]) => ({ title, episodes: n }));
-    return { at: data.at ? new Date(data.at).toISOString() : null, profile: data.profile, days, often };
+    return { at: d.at ? new Date(d.at).toISOString() : null, profile: d.profile, days, often };
   }
   /**
    * «Ponme la de ayer»: lo último que se vio; si está en «Seguir viendo», se retoma por donde iba. Lo que se puso en esta
    * tele (netflix.last) manda si es de ese día o posterior: dentro de un mismo día, el orden del historial no es fiable.
+   * Con otro perfil (d no es lo de siempre) solo su historial: lo puesto en esta tele no se sabe de qué perfil era.
    */
-  function lastTarget() {
-    const h0 = data.history[0];
-    const L = netflix.last ? netflix.last() : null;
+  function lastTarget(d = data) {
+    const h0 = d.history[0];
+    const L = d === data && netflix.last ? netflix.last() : null;
     /** @type {{ id?: string, title: string } | null} */ let target = null;
     if (L && (!h0 || !h0.day || L.at >= new Date(h0.day + 'T00:00:00').getTime())) {
       if (L.id) target = { id: String(L.id), title: L.title || '' };
@@ -366,26 +414,27 @@ function createWatch({ cdp, netflix, store, log = () => {}, onChange = () => {},
       }
     }
     if (!target && h0) {
-      const it = data.items.find(i => norm(i.title) === norm(h0.title));
+      const it = d.items.find(i => norm(i.title) === norm(h0.title));
       target = it ? { id: String(it.id), title: it.title } : { title: h0.title };
     }
     return target;
   }
   /** «¿Qué es lo último que estaba viendo?»: solo la respuesta (no pone nada). */
-  function last() {
-    const target = lastTarget();
+  function last(d = data) {
+    const target = lastTarget(d);
     if (!target) return { error: 'no sé qué se vio por última vez (aún no hay historial)' };
-    const it = find(target);
-    const h = data.history.find(x => norm(x.title) === norm(target.title));
+    const it = findIn(d, target);
+    const h = d.history.find(x => norm(x.title) === norm(target.title));
     return { title: target.title, id: target.id || null, where: it ? epTxt(it) : h && h.season ? `${h.season} «${h.episode}»` : null,
       left: it && it.dur ? (it.pos >= 30 ? 'quedan ' + fmtMin(it.dur - it.pos) : 'sin empezar') : null, day: h ? h.day : null,
       note: 'Solo informa. Si quiere verla, play_last la pone por donde iba.' };
   }
-  /** «Ponme lo último», «sigue con lo de ayer»: lo pone (retoma por donde iba). */
-  async function playLast() {
-    const target = lastTarget();
+  /** «Ponme lo último», «sigue con lo de ayer»: lo pone (retoma por donde iba), en el perfil `profile` si se da.
+   *  @param {typeof data} [d] @param {string | null} [profile] */
+  async function playLast(d = data, profile = null) {
+    const target = lastTarget(d);
     if (!target) return { error: 'no sé qué se vio por última vez (aún no hay historial)' };
-    const r = await netflix.play(target);
+    const r = await netflix.play(profile ? { ...target, profile } : target);
     return r.error ? r : { ...r, last: target.title };
   }
 
@@ -414,7 +463,11 @@ function createWatch({ cdp, netflix, store, log = () => {}, onChange = () => {},
     return serveImg(req, res, url, send);
   } }];
   /** órdenes para `netflix` (src/features/netflix.js: extend) */
-  const ops = { watching: () => watching(), history: () => history(), last: () => last(), play_last: () => playLast(), refresh: () => refresh('a petición') };
+  const ops = {
+    watching: m => personal(m, d => watching(m && m.title, d)), history: m => personal(m, d => history(d)), last: m => personal(m, d => last(d)),
+    // lo que tiene a medias cambia al ponerlo: la próxima pregunta lo vuelve a leer
+    play_last: m => personal(m, async (d, name) => { const r = await playLast(d, name); if (name) others.delete(name); return r; }), refresh: () => refresh('a petición'),
+  };
 
   return { refresh, soon, start, forIdleLast, watching, history, last, playLast, serveImg, routes, ops, find, named, media, data: () => data };
 }

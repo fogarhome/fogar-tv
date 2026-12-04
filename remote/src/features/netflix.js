@@ -7,6 +7,8 @@
 // no puede volver a sonar (los avances del inicio) hasta que se vuelva a enseñar.
 // Perfil: el elegido en el mando (netflix.json) o el de la config (TV_NETFLIX_PROFILE); una petición puede pedir otro.
 
+const { isGateway } = require('../auth/permissions');
+
 const ORIGIN = 'https://www.netflix.com';
 /** @param {string} u */
 const isNetflix = u => { try { return /(^|\.)netflix\.com$/.test(new URL(u).hostname); } catch { return false; } };
@@ -294,6 +296,11 @@ module.exports = function createNetflix({ cdp, cfg, store, log = () => {}, wait 
   function profiles() {
     return { profile: defaultProfile() || null, profiles: Object.keys(data.profiles || {}) };
   }
+  /** Los perfiles para el gateway (#480): `id` estable (su guid, sobrevive a un cambio de nombre) con la forma que acepta. */
+  function profileIds() {
+    return Object.entries(data.profiles || {}).map(([name, guid]) => ({ id: 'netflix:' + String(guid).toLowerCase(), name, guid }))
+      .filter(p => /^netflix:[a-z0-9_-]{1,56}$/.test(p.id));
+  }
   /** Perfil por defecto (desde el mando). @param {string} name */
   function setProfile(name) {
     name = String(name || '').trim();
@@ -316,7 +323,7 @@ module.exports = function createNetflix({ cdp, cfg, store, log = () => {}, wait 
   }
 
   return {
-    isNetflix, open, search, play, leave, profiles, setProfile, run, isActive, profileInfo, learn,
+    isNetflix, open, search, play, leave, profiles, profileIds, setProfile, run, isActive, profileInfo, learn,
     /** lo último que se puso o se estaba viendo: { at, id?, title?, vid? } (vid: id del capítulo) */
     last: () => data.last || null,
     /** añade órdenes (op → función) @param {Record<string, (m: any) => any>} ops */
@@ -327,10 +334,12 @@ module.exports = function createNetflix({ cdp, cfg, store, log = () => {}, wait 
       perm: (m, P, ctx) => {
         const guest = !!(ctx.dev && ctx.dev.role === 'guest');
         if (!P.web) return 'Abrir webs no está permitido';
-        if (guest && (m.op === 'setprofile' || m.profile)) return 'Los invitados no pueden elegir el perfil';
+        if ((guest || isGateway(ctx.dev)) && (m.op === 'setprofile' || m.profile)) return 'Los invitados no pueden elegir el perfil';
         if (guest && PRIVATE.has(m.op)) return 'Lo que se ve en Netflix es privado';   // historial y «seguir viendo» del dueño
         return null;
       },
+      // `pid` (leer el perfil de otra persona) es solo del agente por el gateway, que lo saca de quién pregunta
+      clamp: (m, P, ctx) => (m.pid !== undefined && !isGateway(ctx.dev) ? { ...m, pid: undefined } : m),
       run: m => run(m),
     }],
   };

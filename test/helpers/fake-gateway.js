@@ -15,6 +15,7 @@ async function startFakeGateway({ name = 'green-house', code = '123456', keyPref
   const pairs = [];
   const hands = [];
   const eventReqs = [];
+  const catalogs = [], toolResults = [];   // PUT /tools/catalog y POST /tools/calls/{id} (#480)
   /** @type {Set<import('node:http').ServerResponse>} */ const streams = new Set();
   let n = 0;
   const srv = http.createServer((req, res) => {
@@ -33,6 +34,9 @@ async function startFakeGateway({ name = 'green-house', code = '123456', keyPref
     req.on('data', d => { body += d; });
     req.on('end', () => {
       const send = (s, j) => { res.writeHead(s, { 'content-type': 'application/json' }); res.end(JSON.stringify(j)); };
+      if (req.method === 'PUT' && req.url === '/tools/catalog') { catalogs.push(JSON.parse(body)); return send(200, { warnings: [] }); }
+      const call = /^\/tools\/calls\/([\w-]+)$/.exec(req.url || '');
+      if (req.method === 'POST' && call) { toolResults.push({ callId: call[1], body: JSON.parse(body) }); res.writeHead(204); return res.end(); }
       if (req.method === 'GET' && req.url === '/.well-known/fogar-gateway') return send(200, { service: 'fogar-gateway', version: '5.1.0', name, instance_id: 'test' });
       if (req.method === 'POST' && req.url === '/pair') {
         let j = {}; try { j = JSON.parse(body); } catch {}
@@ -54,7 +58,7 @@ async function startFakeGateway({ name = 'green-house', code = '123456', keyPref
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const port = /** @type {any} */ (srv.address()).port;
   return {
-    eventReqs,
+    eventReqs, catalogs, toolResults,
     pushEvent: (ev, id) => { for (const r of streams) r.write(`${id != null ? `id: ${id}\n` : ''}data: ${JSON.stringify(ev)}\n\n`); },
     closeEvents: () => { for (const r of [...streams]) r.end(); },
     port, host: `127.0.0.1:${port}`, url: `ws://127.0.0.1:${port}/ws/stream`, pairs, hands, key: `${keyPrefix}-0`,

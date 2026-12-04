@@ -172,4 +172,25 @@ function createGatewayClient({ url, key, agent, log, WebSocketImpl = WebSocket, 
   };
 }
 
-module.exports = { createGatewayClient };
+/**
+ * Las dos peticiones HTTP de las herramientas para el agente (#480): devuelven el código HTTP (0 si no hubo respuesta) y, si
+ * es JSON, su `detail` (códigos estables, nunca valores). El cuerpo (argumentos, resultados) no va nunca al log.
+ * @param {{ base: string, key: string, method: string, path: string, body: any, fetchImpl?: typeof fetch, timeoutMs?: number }} o
+ * @returns {Promise<{ status: number, detail?: any }>}
+ */
+async function request({ base, key, method, path, body, fetchImpl = fetch, timeoutMs = 10_000 }) {
+  try {
+    const r = await fetchImpl(base + path, {
+      method, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+      headers: { Authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify(body),
+    });
+    let detail; try { detail = /** @type {any} */ (await r.json())?.detail; } catch {}
+    return { status: r.status, detail };
+  } catch { return { status: 0 }; }
+}
+/** PUT /tools/catalog: el catálogo entero de la tele. @param {{ base: string, key: string, catalog: any, fetchImpl?: typeof fetch }} o */
+const putCatalog = ({ catalog, ...o }) => request({ ...o, method: 'PUT', path: '/tools/catalog', body: catalog });
+/** POST /tools/calls/{call_id}: la respuesta a una llamada. @param {{ base: string, key: string, callId: string, result: any, fetchImpl?: typeof fetch }} o */
+const postResult = ({ callId, result, ...o }) => request({ ...o, method: 'POST', path: '/tools/calls/' + encodeURIComponent(callId), body: result });
+
+module.exports = { createGatewayClient, putCatalog, postResult };

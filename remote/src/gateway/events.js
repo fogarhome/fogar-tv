@@ -9,7 +9,12 @@
 // Siempre que se para solo (401, 403 o un fallo inesperado del bucle; no al llamar a stop()) queda en `off` y emite
 // `stopped`, para que quien lo creó lo suelte y abra otro cuando haga falta.
 // Los tipos de evento que no se conocen se ignoran. Los logs no llevan la clave ni texto, solo estados y códigos HTTP.
+// Herramientas para el agente (#480), si se pasan `tools`: tras cada `ready` declara el catálogo (PUT /tools/catalog), también
+// en el corte normal: es barato y así no depende de la gracia del gateway (5 s) ni de que siga siendo el mismo proceso; un
+// `tool_call` con `call_id` (no el de §5, que lleva `phase`) va a `tools.dispatch`, que contesta con POST /tools/calls/{id},
+// y no se reenvía a los oyentes. El evento llega sin id: nunca se repite al reconectar.
 const { createSseParser } = require('./sse');
+const { putCatalog, postResult } = require('./client');
 
 const MIN_RETRY_MS = 250;   // suelo del `retry:` que manda el gateway (un `retry: 0` no puede provocar un bucle caliente)
 // un stream que acaba bien tras vivir al menos esto es el corte normal de ~25 s: se reabre en el acto, porque el audio de
@@ -24,7 +29,9 @@ const LONG_STREAM_MS = 5000;
  *   | {type:'audio',turnId:string,conversation?:string,pcm:Buffer}
  *   | {type:'turn_end',turnId:string,conversation?:string,reason:string}
  *   | {type:'turn_error',turnId:string,message:string,conversation?:string}
- *   | {type:'rejected'} | {type:'refused',reason:string} | {type:'stopped'}} EventsEvent
+ *   | {type:'rejected'} | {type:'refused',reason:string} | {type:'stopped'} | ToolCall} EventsEvent
+ * @typedef {{type:'tool_call',callId:string,tool:string,args:object,audience:object|null,conversation?:string,deadlineMs:number|null}} ToolCall
+ * @typedef {{ buildCatalog: () => any, dispatch: (ev: ToolCall, post: (callId: string, result: any) => Promise<any>) => Promise<void> }} Tools
  */
 
 /** @param {any} v */
@@ -47,16 +54,21 @@ function normalize(j) {
     case 'audio': return typeof j.data === 'string' ? { type: 'audio', turnId, ...conv, pcm: Buffer.from(j.data, 'base64') } : null;
     case 'turn_end': return { type: 'turn_end', turnId, ...conv, reason: String(j.reason ?? '') };
     case 'error': return { type: 'turn_error', turnId, ...conv, message: String(j.message ?? '') };
+    case 'tool_call':   // el de las herramientas (#480); el de §5 (con `phase`, sin `call_id`) no se usa aquí
+      if (typeof j.call_id !== 'string' || !j.call_id || typeof j.tool !== 'string') return null;
+      return { type: 'tool_call', callId: j.call_id, tool: j.tool, args: isPlain(j.args) ? j.args : {}, audience: isPlain(j.audience) ? j.audience : null,
+        ...conv, deadlineMs: typeof j.deadline_ms === 'number' ? j.deadline_ms : null };
     default: return null;
   }
 }
 
 /**
  * @param {{ base: string, key: string, log: { info: Function, warn: Function }, fetchImpl?: typeof fetch, retryMs?: number, maxBackoffMs?: number,
- *   longMs?: number }} o
+ *   longMs?: number, tools?: Tools | null }} o
  *   longMs: lo que debe durar un stream que acaba bien para reabrirlo sin esperar (LONG_STREAM_MS; las pruebas lo acortan)
+ *   tools: las herramientas que la tele ofrece al agente (src/gateway/tools.js)
  */
-function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000, maxBackoffMs = 30_000, longMs = LONG_STREAM_MS }) {
+function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000, maxBackoffMs = 30_000, longMs = LONG_STREAM_MS, tools = null }) {
   const subs = new Set();
   /** @type {'off' | 'ok' | 'reconnecting'} */ let state = 'off';
   /** @type {AbortController | null} */ let ctl = null;
@@ -64,6 +76,34 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
   /** @type {string | null} */ let lastId = null;
   let baseMs = retryMs;     // el `retry:` del gateway, si lo manda
   let fails = 0;            // fallos seguidos desde el último `ready`
+  let declaring = false, again = false, lastPut = '';
+
+  /** PUT del catálogo (ver arriba); uno a la vez, y si llega otro `ready` mientras, otro al acabar. */
+  function declare() {
+    if (!tools) return;
+    if (declaring) { again = true; return; }
+    let catalog;
+    try { catalog = tools.buildCatalog(); }
+    catch (e) { log.warn('events: no se pudo armar el catálogo', e instanceof Error ? e.name : ''); return; }
+    declaring = true;
+    putCatalog({ base, key, catalog, fetchImpl }).then(({ status, detail }) => {
+      const ok = status >= 200 && status < 300;
+      // solo códigos y rutas de campo del gateway (nunca valores); una vez por cambio, no en cada reintento
+      const d = typeof detail === 'string' ? detail : detail && typeof detail === 'object' ? [detail.code, detail.field, detail.error].filter(x => typeof x === 'string').join(' ') : '';
+      const what = ok ? 'ok' : `HTTP ${status}${d ? ' ' + d.slice(0, 120) : ''}`;
+      if (what === lastPut) return;
+      lastPut = what;
+      if (ok) log.info(`events: catálogo de herramientas declarado (${catalog.tools.length})`);
+      else log.warn(`events: catálogo de herramientas rechazado (${what})`);
+    }).finally(() => { declaring = false; if (again) { again = false; declare(); } });
+  }
+
+  /** Una llamada del agente: la atiende `tools.dispatch` y contesta por POST. @param {ToolCall} ev */
+  function call(ev) {
+    const post = (/** @type {string} */ callId, /** @type {any} */ result) => postResult({ base, key, callId, result, fetchImpl });
+    Promise.resolve().then(() => /** @type {Tools} */ (tools).dispatch(ev, post))
+      .catch(e => log.warn('events: tool_call con error', e instanceof Error ? e.name : ''));
+  }
 
   /** @param {EventsEvent} ev */
   const emit = ev => { for (const fn of [...subs]) { try { fn(ev); } catch (e) { log.warn('events: oyente con error', e); } } };
@@ -96,8 +136,10 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
         let j; try { j = JSON.parse(e.data); } catch { return; }
         const ev = normalize(j);
         if (!ev) return;
+        if (ev.type === 'tool_call') { if (tools) call(ev); return; }
         if (ev.type === 'ready') { fails = 0; if (state !== 'ok') { state = 'ok'; log.info('events: conectado'); } }
         emit(ev);
+        if (ev.type === 'ready') declare();
       },
     });
     try { for await (const chunk of /** @type {any} */ (res.body)) parser.push(chunk); }

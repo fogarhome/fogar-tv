@@ -90,12 +90,12 @@ test('find: una dirección a mano es la única (aunque no responda); si no, este
   assert.deepEqual(r.found.map(g => [g.host, g.where]), [['pi', 'tailnet'], ['gh', 'tailnet']]);
 });
 
-test('redeem pide scopes [\'conversations:write\'] y lee token: manda tipo screen y lo que sabe reproducir; errores claros y genéricos', async () => {
+test('redeem pide scopes [\'conversations:write\', \'tools:provide\'] y lee token: manda tipo screen y lo que sabe reproducir; errores claros y genéricos', async () => {
   const g = await fakeGw();
   const base = `http://${g.host}`;
   try {
     assert.deepEqual(await pair.redeem({ http: base, code: '12 34 56', name: 'Salón' }), { key: 'clave-secreta', name: 'green-house', version: '2.0.0' });
-    assert.deepEqual(g.got[0], { code: '123456', name: 'Salón', client_type: 'screen', output_mode: ['audio', 'text', 'status'], scopes: ['conversations:write'] });
+    assert.deepEqual(g.got[0], { code: '123456', name: 'Salón', client_type: 'screen', output_mode: ['audio', 'text', 'status'], scopes: ['conversations:write', 'tools:provide'] });
     assert.deepEqual(await pair.redeem({ http: base, code: '999999', name: 'x' }), { error: 'Código no válido o caducado' });
     assert.deepEqual(await pair.redeem({ http: base, code: '12', name: 'x' }), { error: 'El código son 6 cifras' });
     assert.equal(g.got.length, 2, 'un código mal formado no llega al gateway');
@@ -105,13 +105,13 @@ test('redeem pide scopes [\'conversations:write\'] y lee token: manda tipo scree
   try { assert.match((await pair.redeem({ http: `http://${busy.host}`, code: '123456', name: 'x' })).error, /espera/); } finally { await busy.stop(); }
 });
 
-test('localCode pasa --scope conversations:write: `fogar-gw --json pair --type screen --name … --no-wait`', async () => {
+test('localCode pasa --scope conversations:write y tools:provide: `fogar-gw --json pair --type screen --name … --no-wait`', async () => {
   let args = null;
   const exec = (cmd, a, o, cb) => { args = [cmd, ...a]; cb(null, JSON.stringify({ id: 'p1', code: '482913', expires_at: 'x' })); };
   assert.deepEqual(await pair.localCode({ name: 'Salón', agent: 'salon', exec }), { code: '482913' });
-  assert.deepEqual(args, ['fogar-gw', '--json', 'pair', '--type', 'screen', '--name', 'Salón', '--agent', 'salon', '--allowed-agent', 'salon', '--scope', 'conversations:write', '--no-wait']);
+  assert.deepEqual(args, ['fogar-gw', '--json', 'pair', '--type', 'screen', '--name', 'Salón', '--agent', 'salon', '--allowed-agent', 'salon', '--scope', 'conversations:write', '--scope', 'tools:provide', '--no-wait']);
   await pair.localCode({ name: 'Salón', agent: '', exec });
-  assert.deepEqual(args, ['fogar-gw', '--json', 'pair', '--type', 'screen', '--name', 'Salón', '--scope', 'conversations:write', '--no-wait'], 'sin agente: lo decide el Gateway');
+  assert.deepEqual(args, ['fogar-gw', '--json', 'pair', '--type', 'screen', '--name', 'Salón', '--scope', 'conversations:write', '--scope', 'tools:provide', '--no-wait'], 'sin agente: lo decide el Gateway');
   const missing = (c, a, o, cb) => cb(Object.assign(new Error('x'), { code: 'ENOENT' }), '');
   assert.deepEqual(await pair.localCode({ name: 'x', agent: 'a', exec: missing }), { error: 'fogar-gw no está instalado en este equipo' });
   const junk = (c, a, o, cb) => cb(null, 'no json');
