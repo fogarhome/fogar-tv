@@ -21,17 +21,26 @@ const TV = ['tv_state', 'tv_open', 'tv_open_app', 'tv_netflix', 'tv_youtube', 't
 const MAX_TOOLS = 64, MAX_DESCRIPTION_BYTES = 2048, MAX_SCHEMA_BYTES = 16 * 1024, MAX_PROFILES = 32;
 const bytes = v => Buffer.byteLength(typeof v === 'string' ? v : JSON.stringify(v), 'utf8');
 
-function rig({ cmd, profiles = () => [{ id: 'netflix:gc', label: 'Netflix · Carmen' }] } = {}) {
-  const sent = [], posted = [], logs = [];
+// DNS de mentira: los nombres de `HOME_DNS` resuelven a la red de casa, el resto a una IP pública; `nx.example` no existe
+const HOME_DNS = { '192-168-1-1.nip.io': [{ address: '192.168.1.1', family: 4 }],
+  'mixto.example.com': [{ address: '93.184.216.34', family: 4 }, { address: 'fd00::1', family: 6 }] };
+const fakeLookup = async host => {
+  if (host === 'nx.example') throw Object.assign(new Error('ENOTFOUND'), { code: 'ENOTFOUND' });
+  return HOME_DNS[host] || [{ address: '93.184.216.34', family: 4 }];
+};
+const ADMIN = { kind: 'person', user_id: 'u1', profile: null, role: 'admin' };
+
+function rig({ cmd, profiles = () => [{ id: 'netflix:gc', label: 'Netflix · Carmen' }], state = { title: 'x' } } = {}) {
+  const sent = [], posted = [], logs = [], who = [];
   const io = {
-    cmd: cmd || (async m => { sent.push(m); return { ok: 1 }; }),
-    state: async () => ({ title: 'x' }), events: async since => ({ since }),
+    cmd: async (m, w) => { who.push(w); return cmd ? cmd(m, w) : (sent.push(m), { ok: 1 }); },
+    state: async () => ({ ...state }), events: async since => ({ since }),
   };
   const log = { info: (...a) => logs.push(a.join(' ')), warn: (...a) => logs.push(a.join(' ')) };
-  const tools = createGatewayTools({ io, profiles, log, normUrl, self: [SELF, PUBLIC] });
+  const tools = createGatewayTools({ io, profiles, log, normUrl, self: [SELF, PUBLIC], lookup: fakeLookup });
   const post = async (id, body) => { posted.push([id, body]); return 204; };
   const call = (tool, args, audience = { kind: 'household' }) => tools.dispatch({ type: 'tool_call', callId: 'c1', tool, args, audience }, post);
-  return { tools, sent, posted, logs, call, last: () => posted[posted.length - 1] };
+  return { tools, sent, posted, logs, who, call, last: () => posted[posted.length - 1] };
 }
 
 test('catalog has 27 tv_* tools and netflix profiles, dentro de los límites del gateway', () => {
@@ -46,16 +55,64 @@ test('catalog has 27 tv_* tools and netflix profiles, dentro de los límites del
     assert.ok(bytes(t.input_schema) <= MAX_SCHEMA_BYTES, t.name + ': esquema');
     assert.ok(!JSON.stringify(t.input_schema).includes('$ref'), t.name + ': sin $ref');
     assert.ok(Number.isInteger(t.timeout_s) && t.timeout_s >= 1 && t.timeout_s <= 60, t.name + ': timeout_s');
-    assert.equal(typeof t.confirm, 'boolean');
+    assert.equal(t.confirm, false, t.name + ': ninguna con confirm (la desactivaría para siempre)');
+    assert.ok(['read', 'operate', 'sensitive', 'manage'].includes(t.level), t.name + ': level');
   }
   const nfx = c.tools.find(t => t.name === 'tv_netflix').input_schema;
   assert.deepEqual(nfx.required, ['action']);
   assert.ok(nfx.properties.action.enum.includes('play_last'));
 });
 
-test('salen con confirm (el gateway nunca se las ofrece al agente) las que un miembro no puede usar; las demás, no', () => {
+// el mínimo del gateway por herramienta (fogar-gateway, services/tools/catalog.py, TOOL_FLOORS en feature/authz)
+const FLOORS = { tv_state: 'read', tv_events: 'read', tv_activity: 'read', tv_links: 'read', tv_screenshot: 'sensitive', tv_show_html: 'sensitive',
+  tv_click_at: 'sensitive', tv_click_text: 'sensitive', tv_type: 'operate', tv_open: 'operate', tv_admin_link: 'manage' };
+const ORDER = ['read', 'operate', 'sensitive', 'manage'];
+
+test('level: nunca por debajo del mínimo del gateway; sensitive/manage las que ven la pantalla o dan acceso', () => {
   const c = rig().tools.buildCatalog();
-  assert.deepEqual(c.tools.filter(t => t.confirm).map(t => t.name).sort(), ['tv_admin_link', 'tv_screenshot', 'tv_show_html']);
+  for (const t of c.tools) assert.ok(ORDER.indexOf(t.level) >= ORDER.indexOf(FLOORS[t.name] || 'operate'), t.name);
+  assert.deepEqual(c.tools.filter(t => ['sensitive', 'manage'].includes(t.level)).map(t => t.name).sort(),
+    ['tv_admin_link', 'tv_click_at', 'tv_click_text', 'tv_screenshot', 'tv_show_html']);
+  assert.equal(c.tools.find(t => t.name === 'tv_admin_link').level, 'manage');
+});
+
+test('sensitive/manage: not_allowed sin un admin en su privada (hogar, miembro, rol falso en el hogar); con admin u owner, sí', async () => {
+  for (const audience of [{ kind: 'household' }, { kind: 'household', role: 'admin' }, { kind: 'person', user_id: 'u1', role: 'member' },
+    { kind: 'person', user_id: 'u1' }, undefined]) {
+    const r = rig();
+    for (const [tool, args] of [['tv_admin_link', {}], ['tv_screenshot', {}], ['tv_click_text', { text: 'Play' }], ['tv_show_html', { html: '<b>x</b>' }]]) {
+      await r.tools.dispatch({ type: 'tool_call', callId: 'c1', tool, args, audience }, async (id, b) => { r.posted.push([id, b]); });
+      assert.deepEqual(r.last(), ['c1', { ok: false, error: 'not_allowed' }], `${tool} ${JSON.stringify(audience)}`);
+    }
+    assert.deepEqual(r.sent, [], 'no se crea ningún enlace ni captura');
+  }
+  for (const role of ['admin', 'owner']) {
+    const r = rig();
+    await r.call('tv_admin_link', {}, { ...ADMIN, role });
+    assert.deepEqual(r.sent, [{ t: 'adminlink' }]);
+    assert.deepEqual(r.who, [{ admin: true }], 'la orden va con permisos de admin');
+  }
+});
+
+test('las órdenes van como miembro salvo que hable un admin en su privada', async () => {
+  const r = rig();
+  await r.call('tv_power', { state: 'on' });
+  await r.call('tv_power', { state: 'on' }, { kind: 'person', user_id: 'u1', role: 'member' });
+  await r.call('tv_power', { state: 'on' }, ADMIN);
+  assert.deepEqual(r.who, [{ admin: false }, { admin: false }, { admin: true }]);
+});
+
+test('tv_media play/pause: dejan el vídeo en ese estado (want); playpause alterna', async () => {
+  const r = rig();
+  for (const action of ['play', 'pause', 'playpause']) await r.call('tv_media', { action });
+  assert.deepEqual(r.sent, [{ t: 'pp', want: 'play' }, { t: 'pp', want: 'pause' }, { t: 'pp' }]);
+});
+
+test('tv_spotify activate: pasa la música a la tele, también en la conversación del hogar', async () => {
+  const r = rig();
+  await r.call('tv_spotify', { action: 'activate' });
+  assert.equal(r.sent[0].a, 'activate');
+  assert.deepEqual(r.last(), ['c1', { ok: true, result: { ok: 1 } }]);
 });
 
 test('tv_present / tv_update por el gateway: slides con `html` → invalid_args; texto e imágenes, sí', async () => {
@@ -70,19 +127,6 @@ test('tv_present / tv_update por el gateway: slides con `html` → invalid_args;
   assert.deepEqual(r.sent.map(m => m.t), ['present', 'stage']);
 });
 
-test('tv_screenshot por el gateway: not_allowed, sin pedir la captura', async () => {
-  const r = rig();
-  await r.call('tv_screenshot', {});
-  assert.deepEqual(r.posted, [['c1', { ok: false, error: 'not_allowed' }]]);
-  assert.deepEqual(r.sent, []);
-});
-
-test('una herramienta confirm que llegase igualmente (gateway con fallo) no se ejecuta: not_allowed', async () => {
-  const r = rig();
-  await r.call('tv_admin_link', {});
-  assert.deepEqual(r.posted, [['c1', { ok: false, error: 'not_allowed' }]]);
-  assert.deepEqual(r.sent, [], 'no se crea ningún enlace de administrador');
-});
 
 test('perfiles: solo los que cumplen el formato del gateway, como mucho 32', () => {
   const ps = [{ id: 'netflix:ok', label: 'Netflix · Ok' }, { id: 'Netflix:MAL', label: 'x' }, { id: 'netflix:sin-label', label: '' },
@@ -163,6 +207,69 @@ test('tv_open por el gateway: solo webs públicas; nada de la red de casa, la pr
   assert.deepEqual(r.sent, [], 'nada llega a la tele');
 });
 
+test('tv_open: un nombre público que resuelve a la red de casa (todas o alguna de sus IP) → not_allowed; sin DNS → host_not_found', async () => {
+  const r = rig();
+  for (const url of ['http://192-168-1-1.nip.io/', 'https://mixto.example.com/', 'http://[2002:c0a8:101::1]/']) {
+    await r.call('tv_open', { url }, ADMIN);
+    assert.deepEqual(r.last(), ['c1', { ok: false, error: 'not_allowed' }], url + ' (ni para un admin)');
+  }
+  await r.call('tv_open', { url: 'https://nx.example/' });
+  assert.deepEqual(r.last(), ['c1', { ok: false, error: 'host_not_found' }]);
+  assert.deepEqual(r.sent, []);
+});
+
+test('páginas de cuenta: tv_links → personal_data sin admin; tv_state sin ruta ni título; Netflix y Spotify normales, intactos', async () => {
+  for (const url of ['https://mail.google.com/mail/u/0/#inbox', 'https://www.netflix.com/account', 'https://www.netflix.com/es/YourAccount',
+    'https://www.spotify.com/es/account/overview/', 'https://accounts.spotify.com/es/login', 'https://myaccount.google.com/',
+    'https://drive.google.com/drive/my-drive', 'https://calendar.google.com/calendar/r', 'https://www.youtube.com/feed/history',
+    'https://www.youtube.com/account']) {
+    const r = rig({ state: { url, title: 'Recibidos - ana@example.com' } });
+    await r.call('tv_links', {});
+    assert.deepEqual(r.last(), ['c1', { ok: false, error: 'personal_data' }], url);
+    await r.call('tv_state', {});
+    const s = r.last()[1].result;
+    assert.equal(s.url, new URL(url).origin + '/', url);
+    assert.equal(s.title, null);
+    await r.call('tv_links', {}, ADMIN);
+    assert.equal(r.last()[1].ok, true, 'un admin en su privada sí');
+    await r.call('tv_state', {}, ADMIN);
+    assert.equal(r.last()[1].result.url, url);
+  }
+  for (const url of ['https://www.netflix.com/browse', 'https://www.netflix.com/watch/81234?trackId=1', 'https://open.spotify.com/playlist/37i9',
+    'https://www.spotify.com/es/premium/']) {
+    const r = rig({ state: { url, title: 'Netflix' } });
+    await r.call('tv_links', { filter: 'Play' });
+    assert.equal(r.last()[1].ok, true, url);
+    await r.call('tv_state', {});
+    assert.deepEqual(r.last()[1].result, { url: url.split('?')[0], title: 'Netflix' }, 'sin query, con título');
+  }
+});
+
+test('tv_links sin admin: href sin query ni #; si la página pasa a ser de cuenta mientras se leen, personal_data', async () => {
+  const items = [{ text: 'A', href: 'https://example.com/v?t=tok#x', x: 1, y: 2 }, { text: 'B', x: 3, y: 4 }];
+  const r = rig({ cmd: async () => ({ items: structuredClone(items) }), state: { url: 'https://example.com/' } });
+  await r.call('tv_links', {});
+  assert.deepEqual(r.last()[1].result.items, [{ text: 'A', href: 'https://example.com/v', x: 1, y: 2 }, { text: 'B', x: 3, y: 4 }]);
+  await r.call('tv_links', {}, ADMIN);
+  assert.deepEqual(r.last()[1].result.items, items, 'un admin, enteros');
+  let n = 0;
+  const urls = ['https://example.com/', 'https://mail.google.com/mail/u/0/'];
+  const io2 = rig({ cmd: async () => ({ items }) });
+  const tools = createGatewayTools({ io: { cmd: async () => ({ items }), state: async () => ({ url: urls[Math.min(n++, 1)] }), events: async () => ({}) },
+    log: { info() {}, warn() {} }, normUrl, self: [SELF], lookup: fakeLookup });
+  await tools.dispatch({ type: 'tool_call', callId: 'c2', tool: 'tv_links', args: {}, audience: { kind: 'household' } }, async (id, b) => { io2.posted.push([id, b]); });
+  assert.deepEqual(io2.posted, [['c2', { ok: false, error: 'personal_data' }]]);
+});
+
+test('tv_state: la URL sin query ni #; las de la propia tele, tal cual', async () => {
+  for (const [url, out] of [['https://example.com/a?token=abc#x', 'https://example.com/a'], [SELF + '/stage.html#k', SELF + '/stage.html'],
+    ['about:blank', 'about:blank'], ['', ''], ['data:text/html,<b>secreto</b>', 'data:']]) {
+    const r = rig({ state: { url } });
+    await r.call('tv_state', {});
+    assert.equal(r.last()[1].result.url, out, url);
+  }
+});
+
 test('tv_spotify por el gateway: la cuenta es del titular; su biblioteca no sale, aunque pregunte una persona', async () => {
   const r = rig({ cmd: async m => { r.sent.push(m); return m.a === 'now' ? { title: 'Despechá', liked: true, colors: {} } : { ok: 1 }; } });
   for (const audience of [{ kind: 'household' }, { kind: 'person', user_id: 'u1', profile: 'netflix:gc' }]) {
@@ -184,14 +291,31 @@ test('tv_spotify por el gateway: la cuenta es del titular; su biblioteca no sale
   assert.deepEqual(r.last(), ['c1', { ok: true, result: { ok: 1 } }]);
 });
 
-test('tv_idle por el gateway: show y get, sí; set (ajustes de la tele, solo del admin) → not_allowed', async () => {
+test('tv_idle por el gateway: show y get, sí; set (ajustes de la tele) solo si habla un admin', async () => {
   const r = rig();
   await r.call('tv_idle', { op: 'set', cfg: { privacy: { on: false } } });
+  assert.deepEqual(r.last(), ['c1', { ok: false, error: 'not_allowed' }]);
+  await r.call('tv_idle', { op: 'set', cfg: { privacy: { on: false } } }, { kind: 'person', user_id: 'u1', role: 'member' });
   assert.deepEqual(r.last(), ['c1', { ok: false, error: 'not_allowed' }]);
   assert.deepEqual(r.sent, []);
   await r.call('tv_idle', { op: 'show' });
   await r.call('tv_idle', { op: 'get' });
-  assert.deepEqual(r.sent.map(m => m.op), ['show', 'get']);
+  await r.call('tv_idle', { op: 'set', cfg: { mode: 'night' } }, ADMIN);
+  assert.deepEqual(r.sent.map(m => m.op), ['show', 'get', 'set']);
+});
+
+test('tv_idle get sin admin: ni ubicación ni horarios ni la lista de privacidad; con admin, entero', async () => {
+  const full = { cfg: { mode: 'auto', idleMin: 10, music: true, calm: false, city: 'Madrid', lat: 40.4, lon: -3.7, tz: 'Europe/Madrid', bed: '23:30',
+    wake: '07:00', perDay: true, week: { mon: { bed: '23:00', wake: '06:30' } }, privacy: { on: true, show: ['spotify'], until: 1 }, usage: true },
+  profile: 'day', weather: { temp: 20 }, url: 'http://127.0.0.1:8787/idle.html', idle: false, idleInMin: 4 };
+  const r = rig({ cmd: async () => structuredClone(full) });
+  await r.call('tv_idle', { op: 'get' });
+  const got = r.last()[1].result;
+  assert.deepEqual(got, { cfg: { mode: 'auto', idleMin: 10, music: true, calm: false, privacy: { on: true } }, profile: 'day', weather: { temp: 20 },
+    idle: false, idleInMin: 4 });
+  assert.ok(!/Madrid|40\.4|23:30|07:00/.test(JSON.stringify(got)));
+  await r.call('tv_idle', { op: 'get' }, ADMIN);
+  assert.deepEqual(r.last()[1].result, full);
 });
 
 test('handler throw → internal_error, sin argumentos ni mensaje en el log', async () => {

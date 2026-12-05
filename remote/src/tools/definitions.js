@@ -6,7 +6,7 @@
 // `run(args, io)`: io = { cmd(m), state(), events(since), audience? }. Devuelve el JSON de la orden ({error} si falla).
 //   audience: el público de la llamada del gateway ({kind, user_id?, profile?}); el MCP no lo trae (uso de siempre).
 // `text(j, args)`: lo que dice el MCP si va bien (si no, el JSON). `image`: el MCP la devuelve como imagen.
-// `confirm`: el gateway la declara pero nunca se la ofrece al agente. `timeout_s`: lo que espera el gateway (20).
+// `timeout_s`: lo que espera el gateway (20). El nivel de cada una para el gateway está en src/gateway/tools.js (LEVEL).
 
 // lo de Netflix que es de una persona: solo con el perfil enlazado de quien pregunta (nunca el de por defecto)
 const NETFLIX_PERSONAL = new Set(['watching', 'history', 'last', 'play_last']);
@@ -21,7 +21,7 @@ function defineTools(z) {
     'default keeps the conversation panel. Streaming apps already get the pill.');
   const any = () => z.record(z.string(), z.any());
   /** @typedef {{ cmd: (m: any) => Promise<any>, state: () => Promise<any>, events: (since: number) => Promise<any>, audience?: any }} Io */
-  /** @type {{ name: string, description: string, shape: Record<string, any>, run: (a: any, io: Io) => Promise<any>, text?: (j: any, a: any) => string, image?: boolean, confirm?: boolean, timeout_s?: number }[]} */
+  /** @type {{ name: string, description: string, shape: Record<string, any>, run: (a: any, io: Io) => Promise<any>, text?: (j: any, a: any) => string, image?: boolean, timeout_s?: number }[]} */
   const tools = [
     {
       name: 'tv_state', shape: {},
@@ -91,9 +91,12 @@ function defineTools(z) {
       run: ({ action }, io) => io.cmd({ t: action === 'fullscreen' ? 'fs' : action }), text: () => 'Done',
     },
     {
-      name: 'tv_media', description: 'Control the video playing on the TV: toggle play/pause, or seek relative seconds (negative = back).',
-      shape: { action: z.enum(['playpause', 'seek']), seconds: z.number().optional().describe('Seconds to seek, e.g. 30 or -10') },
-      run: ({ action, seconds }, io) => io.cmd(action === 'seek' ? { t: 'seek', s: seconds ?? 10 } : { t: 'pp' }),
+      name: 'tv_media', description: 'Control the video playing in the TV browser (Netflix, YouTube, any web video): play, pause (they leave it in that state: ' +
+        'use them for "pausa" / "sigue"), playpause (toggle), or seek relative seconds (negative = back). Error no_video: there is no video on the page ' +
+        '(for music use tv_spotify).',
+      shape: { action: z.enum(['play', 'pause', 'playpause', 'seek']), seconds: z.number().optional().describe('Seconds to seek, e.g. 30 or -10') },
+      run: ({ action, seconds }, io) => io.cmd(action === 'seek' ? { t: 'seek', s: seconds ?? 10 }
+        : action === 'playpause' ? { t: 'pp' } : { t: 'pp', want: action }),
     },
     {
       name: 'tv_volume', description: "TV volume: up/down (1 point per step on the TV's own 0-100 scale when TV control is set up, 5% otherwise; optional repeat), mute toggle, or set an absolute level 0-100.",
@@ -123,6 +126,8 @@ function defineTools(z) {
     {
       name: 'tv_spotify',
       description: 'Control Spotify on the TV (the server is a Spotify Connect device, Premium account). Actions: status (short: what is playing, connected?), ' +
+        'activate (move the music playing on another device — phone, headphones, computer — to the TV speaker; it keeps playing if it was: use it for ' +
+        '"pon la música en la tele" / "pásalo a la tele"), ' +
         'now (full now-playing: track, album+year, artist photo, playing context (playlist/album), queue, shuffle/repeat, liked, volume, album-art colours), ' +
         'play, pause, playpause, next, prev, volume (level 0-100), seek (ms, or pos 0-1), shuffle (state true/false, omit to toggle), repeat (state off|context|track, omit to cycle), ' +
         'like (save/unsave the current track to "Tus me gusta"; state true/false, omit to toggle), queue (next up), queue_add (uri of a track), playlists (the user\'s playlists), recent (recently played), ' +
@@ -130,7 +135,7 @@ function defineTools(z) {
         'If it reports Spotify not configured/connected or missing permissions, tell the user in one sentence. ' +
         'Through Fogar the account is the owner\'s: playlists, recent and the liked songs give personal_data and like is not available.',
       shape: {
-        action: z.enum(['status', 'now', 'play', 'pause', 'playpause', 'next', 'prev', 'volume', 'seek', 'shuffle', 'repeat', 'like', 'queue', 'queue_add', 'playlists', 'recent', 'search_play', 'search', 'uri']),
+        action: z.enum(['status', 'activate', 'now', 'play', 'pause', 'playpause', 'next', 'prev', 'volume', 'seek', 'shuffle', 'repeat', 'like', 'queue', 'queue_add', 'playlists', 'recent', 'search_play', 'search', 'uri']),
         ms: z.number().optional(), pos: z.number().min(0).max(1).optional(), state: z.union([z.boolean(), z.enum(['off', 'context', 'track'])]).optional(),
         offset: z.string().max(200).optional(),
         query: z.string().max(200).optional().describe('Search text, e.g. "Rosalía Despechá" or "lofi hip hop"'),
@@ -165,8 +170,8 @@ function defineTools(z) {
       shape: { x: z.number(), y: z.number() }, run: ({ x, y }, io) => io.cmd({ t: 'click', x, y }), text: () => 'Clicked',
     },
     {
-      // solo admin (adminQuiet) y el agente del gateway es miembro: nunca podría, así que ni se le ofrece (confirm)
-      name: 'tv_screenshot', image: true, confirm: true, description: 'Take a screenshot of what the TV browser is showing (DRM video frames may appear black).',
+      // solo admin (adminQuiet): por el gateway, solo si habla un admin (y el gateway hoy no se la da al agente: nivel sensitive)
+      name: 'tv_screenshot', image: true, description: 'Take a screenshot of what the TV browser is showing (DRM video frames may appear black).',
       shape: { width: z.number().int().min(320).max(1920).optional() },
       run: ({ width }, io) => io.cmd({ t: 'shot', w: width || 960 }),
     },
@@ -181,8 +186,8 @@ function defineTools(z) {
       run: ({ kind, data, seconds }, io) => io.cmd({ t: 'present', kind, data, seconds }), text: (j, a) => 'Shown ' + a.kind,
     },
     {
-      // HTML y scripts del agente en la tele: el gateway no se la ofrece (confirm); por el MCP, sí
-      name: 'tv_show_html', confirm: true,
+      // HTML y scripts del agente en la tele: por el gateway, nivel sensitive (solo un admin; hoy, fuera del techo del agente)
+      name: 'tv_show_html',
       description: 'Show your own full-screen HTML page on the TV (rich presentations, animations, dashboards, games). Viewport ≈ 1280x720 CSS px, dark TV, read from the sofa: big type, high contrast, no tiny UI. ' +
         'Self-contained; https images/fonts/scripts are allowed; fetch/XHR only reach the TV itself, but images and scripts load from any server, so never put private data in it. A global `tv` object is available: tv.onData(fn) receives live data (initial `data` and every tv_update), tv.emit(name, obj) sends events back (read with tv_events), tv.close() returns to the previous page.',
       shape: { html: z.string().max(1_000_000), data: any().optional().describe('Initial data for tv.onData'), seconds: z.number().optional() },
@@ -223,7 +228,8 @@ function defineTools(z) {
     {
       name: 'tv_idle',
       description: 'The TV idle screen (animated background by time of day or by the colours of the song playing, big clock, local weather if a location is set, now playing). ' +
-        'op=show opens it now; op=get returns its settings and current profile; op=set (not through Fogar) changes settings: mode (auto|day|evening|night|cinema), ' +
+        'op=show opens it now; op=get returns its settings and current profile (through Fogar, unless an admin asks: no location nor schedule); ' +
+        'op=set (through Fogar, admins only) changes settings: mode (auto|day|evening|night|cinema), ' +
         'bed/wake ("HH:MM", fixed sleep schedule), perDay + week {mon:{bed,wake},…} for a per-weekday schedule, idleMin (minutes without use before it opens itself, 0 = never), ' +
         'dimMin (at night, minutes until only a faint clock remains), music (show Spotify), city/lat/lon/tz (weather location; lat/lon null = no weather), ' +
         'layout (rotar|margen|zonas|apilada: how clock, weather and music are arranged; rotar cycles them), rearrangeMin (minutes between rearrangements, 0 = never), calm (reduced motion), ' +
@@ -238,8 +244,8 @@ function defineTools(z) {
       run: ({ op, cfg }, io) => io.cmd({ t: 'idle', op, cfg }),
     },
     {
-      // crea un acceso de administrador a la tele: el gateway nunca se la ofrece al agente (confirm)
-      name: 'tv_admin_link', confirm: true,
+      // crea un acceso de administrador a la tele: por el gateway, nivel manage (solo un admin en su privada)
+      name: 'tv_admin_link',
       description: 'Create a one-time admin link for the TV remote (expires in 10 minutes). Opening it on a phone (or typing the code in the remote: ' +
         '"Tengo un código de administrador") makes that device an admin with its own revocable token, without ever exposing the master token. ' +
         'Only give it to the owner, never to guests.',

@@ -53,13 +53,16 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
     if (e) await cdp.call('Page.navigateToHistoryEntry', { entryId: e.id });
     return { ok: 1 };
   }
-  async function playpause() {
+  /** Sin `want`, alterna; con 'play' o 'pause', deja el vídeo así («pausa» con la tele ya en pausa no la arranca).
+   *  @param {'play' | 'pause'} [want] */
+  async function playpause(want) {
     const r = await cdp.call('Runtime.evaluate', {
-      expression: '(()=>{const v=document.querySelector("video");if(!v)return -1;if(v.paused){v.play();return 1}v.pause();return 0})()',
+      expression: `(()=>{const w=${JSON.stringify(want || '')};const v=document.querySelector("video");if(!v)return -1;` +
+        'if(w==="play"||(!w&&v.paused)){v.play();return 1}v.pause();return 0})()',
       returnByValue: true,
     });
     const v = r?.result?.value;
-    if (v === -1) return key(' ');
+    if (v === -1) return want ? { error: 'no_video' } : key(' ');   // la barra espaciadora alterna: con `want` no sirve
     state.media = v; broadcast();
     return { playing: v === 1 };
   }
@@ -172,7 +175,7 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
     { t: 'reload', run: async () => { await cdp.call('Page.reload', {}); onReload(); return { ok: 1 }; } },
     { t: 'shot', perm: 'adminQuiet', run: m => shot(m) },
     // reproducción y volumen
-    { t: 'pp', run: () => playpause() },
+    { t: 'pp', run: m => playpause(m.want === 'play' || m.want === 'pause' ? m.want : undefined) },
     { t: 'seek', run: m => seek(m.s) },
     { t: 'fs', run: () => key('f') },
     { t: 'vol', perm: (m, P) => (m.d === 'up' && state.vol !== null && state.vol >= P.volMax ? 'Volumen máximo: ' + P.volMax + ' %' : null), run: (m, ctx) => vol(m.d, ctx.P.volMax) },

@@ -465,6 +465,8 @@ valores por defecto, está en [config/screen.env.example](../config/screen.env.e
 - **Avanzado**: `TV_STATE_DIR`, `TV_DEBUG` (registra las órdenes), `TV_NO_POINTER`, `XDG_RUNTIME_DIR`.
 
 El MCP usa `TV_URL` (`http://127.0.0.1:8787`), `TV_TOKEN` o, si no, el fichero `TV_TOKEN_FILE` o `$TV_STATE_DIR/token`.
+`/api/*` solo responde a peticiones del propio equipo (`isLocalTV`: bucle local y sin cabeceras de proxy; si no, 403):
+desde fuera se entra por el mando o por el Fogar Gateway, al que se conecta la tele (`/events`), esté en este equipo o en otro.
 
 ## Servicios
 
