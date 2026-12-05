@@ -17,7 +17,7 @@ const { createTvState } = require('./src/core/tv-state');
 const { createRateLimiter } = require('./src/auth/ratelimit');
 const { createAccess } = require('./src/auth/access');
 const createAccessCommands = require('./src/auth/commands');
-const { GATEWAY_DEV } = require('./src/auth/permissions');
+const { GATEWAY_DEV, GATEWAY_ADMIN_DEV } = require('./src/auth/permissions');
 const createPairRoutes = require('./src/auth/pair-http');
 const { createCdp } = require('./src/tv/cdp');
 const { createPointer, createAudio, createPairScreen } = require('./src/tv/devices');
@@ -219,10 +219,11 @@ const idle = createIdle({
 // Fogar Gateway (voz): la conexión (src/gateway/link.js) guarda a qué gateway y con qué clave (gateway.json) y si funciona;
 // sin dirección o sin clave todo se comporta como un Gateway caído
 // Herramientas para el agente (#480): la tele declara sus tv_* al gateway al abrir /events y atiende cada llamada en proceso,
-// con las mismas órdenes que el MCP pero los permisos de un miembro de la casa (GATEWAY_DEV; decisión de Sito: no el token
-// maestro) y lo mismo que da su API (/api/state, /api/events). quiet: sus argumentos no van al registro (TV_DEBUG)
+// con las mismas órdenes que el mando y los permisos de quien habla según el gateway: un miembro de la casa (GATEWAY_DEV;
+// decisión de Sito: no el token maestro) o, si es un admin/owner en su privada, admin (GATEWAY_ADMIN_DEV), y lo mismo que da
+// su API (/api/state, /api/events). quiet: sus argumentos no van al registro (TV_DEBUG)
 const gwTools = createGatewayTools({ log, normUrl: control.normUrl, self: [SELF, CFG.PUBLIC_URL],
-  io: { cmd: m => run(m, null, { dev: GATEWAY_DEV, quiet: true }), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
+  io: { cmd: (m, who) => run(m, null, { dev: who && who.admin ? GATEWAY_ADMIN_DEV : GATEWAY_DEV, quiet: true }), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
     events: async since => ({ last: stage.lastEvent(), events: stage.events.filter(e => e.n > since), stage: stage.stage.kind, data: stage.stage.data }) },
   profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
 const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR, 'gateway.json')),
