@@ -12,8 +12,9 @@ const cmd = async body => (await s.api('/api/cmd', s.token, { method: 'POST', he
 const since = n => cdp.calls.slice(n);
 
 before(async () => {
-  // playpause devuelve 1 (suena); escribir en directo responde lo que diga fieldReply
-  cdp = await startFakeCdp({ evaluate: expr => (expr.includes('v.paused){v.play()') ? 1 : expr.includes('"boot":"') ? fieldReply : undefined) });
+  // playpause devuelve 1 (suena) o, con want pause, 0; escribir en directo responde lo que diga fieldReply
+  cdp = await startFakeCdp({ evaluate: expr => (expr.includes('{v.play();return 1}') ? (expr.includes('const w="pause"') ? 0 : 1)
+    : expr.includes('"boot":"') ? fieldReply : undefined) });
   s = await start({ cdpPort: cdp.port });
   await cdp.waitFor(m => m.method === 'Target.attachToTarget');
   adminTok = (await (await s.post('/pair/admin', { t: s.token, name: 'Pruebas' })).json()).token;
@@ -56,9 +57,23 @@ test('navegar: normaliza la dirección, búsquedas a Google e historial', async 
   await cdp.waitFor(m => m.method === 'Page.reload');
 });
 
+test('/api/* solo desde este equipo: lo que llega por un proxy (Tailscale Serve/Funnel) → 403, aun con el token maestro', async () => {
+  for (const h of [{ 'X-Forwarded-For': '100.64.0.7' }, { 'X-Forwarded-Host': 'tele.example.org' }, { 'Tailscale-User-Login': 'a@b.c' }]) {
+    const r = await s.api('/api/state', s.token, { headers: h });
+    assert.equal(r.status, 403, JSON.stringify(h));
+  }
+  assert.equal((await s.api('/api/state')).status, 200);
+});
+
 test('reproducir/pausar el vídeo de la página', async () => {
   assert.deepEqual(await cmd({ t: 'pp' }), { playing: true });
   assert.equal((await (await s.api('/api/state')).json()).media, 1);
+  const n = cdp.calls.length;
+  assert.deepEqual(await cmd({ t: 'pp', want: 'pause' }), { playing: false });
+  assert.deepEqual(await cmd({ t: 'pp', want: 'play' }), { playing: true });
+  await cmd({ t: 'pp', want: '");alert(1);("' });   // lo que no es play/pause alterna; nunca entra en la expresión
+  const exprs = since(n).filter(m => m.method === 'Runtime.evaluate').map(m => m.params.expression);
+  assert.ok(exprs[0].includes('const w="pause"') && exprs[1].includes('const w="play"') && exprs[2].includes('const w=""'), exprs.join('\n'));
 });
 
 test('la tele cambia de página: el estado lo refleja', async () => {
