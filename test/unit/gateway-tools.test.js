@@ -209,7 +209,7 @@ test('tv_open por el gateway: solo webs públicas; nada de la red de casa, la pr
 
 test('tv_open: un nombre público que resuelve a la red de casa (todas o alguna de sus IP) → not_allowed; sin DNS → host_not_found', async () => {
   const r = rig();
-  for (const url of ['http://192-168-1-1.nip.io/', 'https://mixto.example.com/']) {
+  for (const url of ['http://192-168-1-1.nip.io/', 'https://mixto.example.com/', 'http://[2002:c0a8:101::1]/']) {
     await r.call('tv_open', { url }, ADMIN);
     assert.deepEqual(r.last(), ['c1', { ok: false, error: 'not_allowed' }], url + ' (ni para un admin)');
   }
@@ -220,7 +220,9 @@ test('tv_open: un nombre público que resuelve a la red de casa (todas o alguna 
 
 test('páginas de cuenta: tv_links → personal_data sin admin; tv_state sin ruta ni título; Netflix y Spotify normales, intactos', async () => {
   for (const url of ['https://mail.google.com/mail/u/0/#inbox', 'https://www.netflix.com/account', 'https://www.netflix.com/es/YourAccount',
-    'https://www.spotify.com/es/account/overview/', 'https://accounts.spotify.com/es/login', 'https://myaccount.google.com/']) {
+    'https://www.spotify.com/es/account/overview/', 'https://accounts.spotify.com/es/login', 'https://myaccount.google.com/',
+    'https://drive.google.com/drive/my-drive', 'https://calendar.google.com/calendar/r', 'https://www.youtube.com/feed/history',
+    'https://www.youtube.com/account']) {
     const r = rig({ state: { url, title: 'Recibidos - ana@example.com' } });
     await r.call('tv_links', {});
     assert.deepEqual(r.last(), ['c1', { ok: false, error: 'personal_data' }], url);
@@ -243,9 +245,25 @@ test('páginas de cuenta: tv_links → personal_data sin admin; tv_state sin rut
   }
 });
 
+test('tv_links sin admin: href sin query ni #; si la página pasa a ser de cuenta mientras se leen, personal_data', async () => {
+  const items = [{ text: 'A', href: 'https://example.com/v?t=tok#x', x: 1, y: 2 }, { text: 'B', x: 3, y: 4 }];
+  const r = rig({ cmd: async () => ({ items: structuredClone(items) }), state: { url: 'https://example.com/' } });
+  await r.call('tv_links', {});
+  assert.deepEqual(r.last()[1].result.items, [{ text: 'A', href: 'https://example.com/v', x: 1, y: 2 }, { text: 'B', x: 3, y: 4 }]);
+  await r.call('tv_links', {}, ADMIN);
+  assert.deepEqual(r.last()[1].result.items, items, 'un admin, enteros');
+  let n = 0;
+  const urls = ['https://example.com/', 'https://mail.google.com/mail/u/0/'];
+  const io2 = rig({ cmd: async () => ({ items }) });
+  const tools = createGatewayTools({ io: { cmd: async () => ({ items }), state: async () => ({ url: urls[Math.min(n++, 1)] }), events: async () => ({}) },
+    log: { info() {}, warn() {} }, normUrl, self: [SELF], lookup: fakeLookup });
+  await tools.dispatch({ type: 'tool_call', callId: 'c2', tool: 'tv_links', args: {}, audience: { kind: 'household' } }, async (id, b) => { io2.posted.push([id, b]); });
+  assert.deepEqual(io2.posted, [['c2', { ok: false, error: 'personal_data' }]]);
+});
+
 test('tv_state: la URL sin query ni #; las de la propia tele, tal cual', async () => {
   for (const [url, out] of [['https://example.com/a?token=abc#x', 'https://example.com/a'], [SELF + '/stage.html#k', SELF + '/stage.html'],
-    ['about:blank', 'about:blank'], ['', '']]) {
+    ['about:blank', 'about:blank'], ['', ''], ['data:text/html,<b>secreto</b>', 'data:']]) {
     const r = rig({ state: { url } });
     await r.call('tv_state', {});
     assert.equal(r.last()[1].result.url, out, url);

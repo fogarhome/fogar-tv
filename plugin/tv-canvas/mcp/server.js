@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 // MCP "tv-canvas": controla el navegador de la pantalla (Chrome en modo kiosco) a través de la API del mando.
-//   TV_URL        base de la API (por defecto http://127.0.0.1:8787; desde otra máquina, la URL pública del mando)
+//   TV_URL        base de la API (por defecto http://127.0.0.1:8787; /api/* solo responde desde el propio servidor)
 //   TV_TOKEN      token del mando (si no se indica, se lee de TV_TOKEN_FILE o TV_STATE_DIR/token)
 //   TV_STATE_DIR  carpeta de estado del servidor (por defecto ~/.local/state/fogar-tv), como en el servidor
 const fs = require('node:fs');

@@ -12,7 +12,7 @@ Plugin para controlar la pantalla de fogar-tv (Chrome en modo kiosco) desde Clau
 
 | Variable | Por defecto | Qué es |
 |---|---|---|
-| `TV_URL` | `http://127.0.0.1:8787` | URL del mando: en el propio servidor, la de por defecto; desde otra máquina, la pública (`TV_PUBLIC_URL` del servidor, p. ej. `https://mi-servidor.example:8443`) |
+| `TV_URL` | `http://127.0.0.1:8787` | URL de la API del mando. Solo funciona en el propio servidor: `/api/*` responde 403 a lo que no llega de este equipo (también por un proxy) |
 | `TV_TOKEN` | (vacío) | Token del mando. Vacío: se lee del fichero `TV_TOKEN_FILE` o `$TV_STATE_DIR/token` (por defecto `~/.local/state/fogar-tv/token`), que solo existe en el servidor |
 
 ## Instalación en el propio servidor
@@ -20,12 +20,6 @@ Plugin para controlar la pantalla de fogar-tv (Chrome en modo kiosco) desde Clau
 2. Instala el plugin desde esta carpeta. No hace falta exportar nada: usa `http://127.0.0.1:8787` y el fichero de token
    (si el servidor usa otro `TV_STATE_DIR`, exporta el mismo valor). Así lo usa OpenClaw.
 
-## Instalación en otra máquina
-1. `cd mcp && npm install`
-2. Exporta `TV_URL` con la URL pública del mando y `TV_TOKEN` con el token (en el servidor: `~/.local/state/fogar-tv/token`),
-   por ejemplo en tu `~/.profile`:
-   ```sh
-   export TV_URL=https://mi-servidor.example:8443
-   export TV_TOKEN=…
-   ```
-3. Instala el plugin desde esta carpeta y reinicia Claude Code para que lea las variables.
+## Desde otra máquina
+Ya no: `/api/*` solo acepta peticiones del propio servidor. Desde fuera, la tele se maneja por el mando o por el Fogar
+Gateway (plugin `fogar` de OpenClaw, herramientas `tv_*`), al que se conecta la propia tele. Este plugin se retirará.
