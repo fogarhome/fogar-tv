@@ -58,4 +58,5 @@ Las capturas de la pantalla en reposo y del mando están en `e2e/` (Playwright; 
 `e2e/mando-capturas.js` saca el mando en cada pantalla y hoja y registra las órdenes que manda en un recorrido fijo;
 `e2e/mando-compara.py ANTES DESPUES` compara dos tandas píxel a píxel y las órdenes. No forman parte de `npm test`.
 
-La CI (`.github/workflows/ci.yml`, se añade aparte) ejecuta `npm run verify` en cada push.
+La CI (`.github/workflows/ci.yml`) ejecuta `npm run verify` en cada PR y en cada push a `main`; su job `test` es el
+check obligatorio de `main`. Las capturas de `e2e/` no van en la CI (necesitan Chrome y la tele).
