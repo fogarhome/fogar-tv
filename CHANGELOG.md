@@ -1,3 +1,9 @@
+## [1.0.1](https://github.com/fogarhome/fogar-tv/compare/v1.0.0...v1.0.1) (2026-12-06)
+
+### Bug Fixes
+
+* quitar el MCP tv-canvas y su plugin (la tele ya va por el Fogar Gateway) ([33a7ff0](https://github.com/fogarhome/fogar-tv/commit/33a7ff0e2e9be6667aa09f42e9c55d795735a268))
+
 ## 1.0.0 (2026-12-06)
 
 ### Features
