@@ -2,8 +2,7 @@
 
 fogar-tv es la pantalla del ecosistema Fogar: un Chrome en modo kiosco en un equipo Linux con X, en la salida de
 vídeo que diga la configuración (una tele, un monitor, un kiosco). Su nombre visible es `TV_NAME` («Pantalla» por
-defecto). Se maneja desde un mando web en el móvil (PWA), desde el agente Fogar (Fogar Gateway) y desde Claude por el MCP
-`tv-canvas`. Cuando nadie la usa enseña la pantalla en reposo; encima de cualquier web pueden salir Live Activities y
+defecto). Se maneja desde un mando web en el móvil (PWA) y desde el agente Fogar (Fogar Gateway). Cuando nadie la usa enseña la pantalla en reposo; encima de cualquier web pueden salir Live Activities y
 avisos; el agente puede poner contenido en el escenario; la música va por Spotify (spotifyd como altavoz Connect con el
 nombre de la pantalla + Web API).
 
@@ -12,8 +11,8 @@ Cómo se hacen los cambios habituales: [como-se-hace.md](como-se-hace.md). Prueb
 ## Visión general
 
 ```
-  Móvil (mando PWA)                     Fogar · Claude
-  index.html + mando/*.js               MCP tv-canvas (mcp/server.js, stdio)
+  Móvil (mando PWA)                     Scripts del propio equipo
+  index.html + mando/*.js               (API local, solo 127.0.0.1)
      │ /ws?t=… (órdenes JSON y puntero)    │ POST /api/cmd, GET /api/state, /api/events
      │ /pair/*  · estáticos                │ (Bearer: token maestro o de un dispositivo)
      │ LAN: mando.local (nginx) · fuera: TV_PUBLIC_URL (p. ej. Tailscale HTTPS)
@@ -135,11 +134,9 @@ remote/
     tv-island.js          isla de Live Activities (reposo y, por CDP, cualquier web)
     tv-stage.js           runtime de las páginas del escenario: tv.onData, tv.emit, tv.close
     stage.css, tpl-tasks.html, tpl-reminder.html, tpl-slides.html   plantillas del escenario
-mcp/server.js             MCP tv-canvas: 26 herramientas tv_* sobre /api (TV_URL, TV_TOKEN o el token de TV_STATE_DIR)
-plugin/tv-canvas/         plugin de Claude Code: copia del MCP (scripts/sync-plugin.sh) y la skill
 config/screen.env.example plantilla de la configuración (~/.config/fogar-tv/screen.env)
 kiosk-session.sh, home.html, mdns-alias.sh   sesión X del kiosco, su portada y el alias mDNS
-scripts/                  install.sh, update.sh, doctor.sh, cdp.js (depurar por CDP), lib.sh (común), spotifyd-run.sh, sync-plugin.sh
+scripts/                  install.sh, update.sh, doctor.sh, cdp.js (depurar por CDP), lib.sh (común), spotifyd-run.sh
 systemd/                  plantillas: user/fogar-tv{,-mdns,-spotify}.service, system/fogar-tv-kiosk.service
 e2e/                      capturas con Playwright del reposo y del mando, y mando-compara.py
 test/                     contrato (servidor real aislado), unitarias y helpers (servidor, Chrome falso, fetch-spy)
@@ -464,7 +461,6 @@ valores por defecto, está en [config/screen.env.example](../config/screen.env.e
   mando (`idle.json`) manda. Sin latitud y longitud no se pide el tiempo.
 - **Avanzado**: `TV_STATE_DIR`, `TV_DEBUG` (registra las órdenes), `TV_NO_POINTER`, `XDG_RUNTIME_DIR`.
 
-El MCP usa `TV_URL` (`http://127.0.0.1:8787`), `TV_TOKEN` o, si no, el fichero `TV_TOKEN_FILE` o `$TV_STATE_DIR/token`.
 `/api/*` solo responde a peticiones del propio equipo (`isLocalTV`: bucle local y sin cabeceras de proxy; si no, 403):
 desde fuera se entra por el mando o por el Fogar Gateway, al que se conecta la tele (`/events`), esté en este equipo o en otro.
 

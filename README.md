@@ -2,7 +2,7 @@
 
 La pantalla del ecosistema Fogar: convierte cualquier pantalla conectada a un equipo Linux (la tele del salón, un
 monitor, un kiosco) en un lienzo que se maneja desde el móvil y desde los agentes. Chrome a pantalla completa,
-controlado por un mando web (PWA), por el agente Fogar (Fogar Gateway) y por Claude (MCP, skill y plugin `tv-canvas`).
+controlado por un mando web (PWA) y por el agente Fogar a través del Fogar Gateway.
 
 - **Mando** en el móvil: touchpad, teclado, atajos, música, ajustes. Roles admin, miembro e invitado; se empareja con un
   código que sale en la pantalla.
@@ -10,7 +10,7 @@ controlado por un mando web (PWA), por el agente Fogar (Fogar Gateway) y por Cla
 - **Escenario**: presentaciones, tareas y avisos que pone el agente encima de cualquier web.
 - **Spotify Connect** (opcional): spotifyd como altavoz y la Web API para manejarlo desde el mando.
 
-Antes se llamaba `tv-canvas`; el MCP, la skill y el plugin conservan ese nombre para no romper configuraciones.
+Antes se llamaba `tv-canvas`.
 
 ## Requisitos
 
@@ -52,7 +52,7 @@ scripts/doctor.sh                # servicios, CDP, /api/state con y sin token, p
 node remote/admin-link.js        # enlace de admin de un solo uso para el primer móvil
 ```
 
-Para que Claude o Fogar manejen la pantalla: `(cd mcp && npm ci)` y el plugin de [plugin/tv-canvas](plugin/tv-canvas/README.md).
+El agente maneja la pantalla por el Fogar Gateway: la tele se empareja con él y le ofrece sus herramientas `tv_*`.
 
 ## Configuración
 
@@ -157,7 +157,6 @@ el tiempo a Open-Meteo.
   (`--port`, `--tab`; ver `--help`).
 - `scripts/doctor.sh [--since MINUTOS]`: salud de la instalación (incluye la conexión con Fogar y sus avisos en directo; `reconectando` avisa, no falla; apagados con la tele conectada, falla).
 - `node remote/admin-link.js`: enlace de admin de un solo uso.
-- `npm run sync-plugin`: copia el MCP al plugin tras cambiarlo.
 - `npm run e2e:reposo`, `npm run e2e:mando`: capturas con Playwright ([e2e/README.md](e2e/README.md)).
 
 ## Documentación
@@ -172,10 +171,9 @@ el tiempo a Open-Meteo.
 | `remote/public/` | Lo que se sirve: el mando (`index.html` + módulos ES en `mando/`), el reposo (`idle.*`), la isla de Live Activities (`tv-island.js`), los tokens de la tele (`shared/tokens-tv.css`) y el escenario (`tv-stage.js`, `tpl-*.html`) |
 | `config/` | `screen.env.example`, la plantilla de configuración |
 | `systemd/` | Plantillas de las unidades (`fogar-tv*`) que rellena el instalador |
-| `scripts/` | `install.sh`, `update.sh`, `doctor.sh`, `cdp.js`, `lib.sh` (funciones comunes), `spotifyd-run.sh`, `sync-plugin.sh` |
+| `scripts/` | `install.sh`, `update.sh`, `doctor.sh`, `cdp.js`, `lib.sh` (funciones comunes), `spotifyd-run.sh` |
 | `kiosk-session.sh`, `home.html` | Sesión X del kiosco (salida, Chrome con CDP) y su portada, que salta al reposo cuando el servidor responde |
 | `mdns-alias.sh` | Alias mDNS del mando (lo lanza `fogar-tv-mdns`) |
-| `mcp/`, `plugin/tv-canvas/` | MCP `tv-canvas` (stdio) sobre la API y el plugin de Claude Code que lo empaqueta |
 | `e2e/` | Capturas del reposo y del mando con datos de ejemplo, y su comparador |
 | `test/` | Pruebas de contrato (servidor real aislado, Chrome falso) y unitarias |
 

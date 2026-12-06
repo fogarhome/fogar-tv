@@ -3,7 +3,6 @@
 // de contenido por sufijo de host (sin falsos positivos) y la clave del contenido (alcance del override y de lo de Fogar).
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
 const path = require('node:path');
 
 const REMOTE = path.join(__dirname, '..', '..', 'remote');
@@ -62,7 +61,7 @@ test('CONTENT_HOSTS por sufijo con límite de etiqueta (y de segmento en las que
   assert.ok(!isContent('http://netflix.localhost:9/browse'));
 });
 
-// las herramientas tv_* (las del MCP y las que la tele ofrece al gateway)
+// las herramientas tv_* que la tele ofrece al gateway
 const DEFS = path.join(REMOTE, 'src', 'tools', 'definitions.js');
 const tool = name => require(DEFS).defineTools(require(path.join(REMOTE, 'node_modules', 'zod', 'v4')).z).find(d => d.name === name);
 /** Lo que manda a la orden una herramienta. */
@@ -92,9 +91,6 @@ test('layout de Fogar: tv_open / tv_open_app lo aceptan (mismos valores que FORM
   assert.deepEqual(await sent('tv_open', { url: 'a.es', layout: 'pill' }), [{ t: 'nav', url: 'a.es', layout: 'pill' }]);
   assert.deepEqual(await sent('tv_open', { url: 'a.es' }), [{ t: 'nav', url: 'a.es' }]);
   assert.deepEqual(await sent('tv_open_app', { app: 'youtube', layout: 'panel' }), [{ t: 'nav', url: 'https://www.youtube.com/', layout: 'panel' }]);
-  const read = (...p) => fs.readFileSync(path.join(__dirname, '..', '..', ...p), 'utf8');
-  assert.equal(read('plugin', 'tv-canvas', 'mcp', 'server.js'), read('mcp', 'server.js'), 'plugin sincronizado (npm run sync-plugin)');
-  assert.equal(read('plugin', 'tv-canvas', 'mcp', 'definitions.js'), read('remote', 'src', 'tools', 'definitions.js'), 'plugin sincronizado (npm run sync-plugin)');
 });
 
 test('control.nav con layout: avisa (onLayout) con la URL ya normalizada antes de navegar; sin layout o con una dirección mala, no; onNavigate en cada navegación buena', async () => {
