@@ -2,7 +2,7 @@ version: 2
 updates:
   # Una PR por ecosistema y carpeta y semana, no una por dependencia.
   - package-ecosystem: npm
-    directories: ["/", "/remote", "/mcp", "/e2e"]
+    directories: ["/", "/remote", "/e2e"]
     schedule:
       interval: weekly
     cooldown:

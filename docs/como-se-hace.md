@@ -41,9 +41,9 @@ Recetas cortas para los cambios habituales. El porqué de cada pieza está en [a
 
    El permiso, con un invitado por WebSocket, como en `test/contract.test.js` («permisos: un invitado no administra…»):
    `assert.match((await g.rpc({ t: 'devices' })).error, /administrador/)`.
-4. **Quién la usa**: el mando con `cmd({ t: … })` o `rpc({ t: … })` (`mando/core/api.js`); los agentes, con una
-   herramienta en `mcp/server.js` (`tool('tv_…', descripción, esquema zod, fn)` → `cmd(m)`), después
-   `scripts/sync-plugin.sh` y una línea en `plugin/tv-canvas/skills/tv-canvas/SKILL.md`.
+4. **Quién la usa**: el mando con `cmd({ t: … })` o `rpc({ t: … })` (`mando/core/api.js`); el agente, con una
+   herramienta en `remote/src/tools/definitions.js` (nombre, descripción, esquema zod y `run` → `io.cmd(m)`) y su nivel
+   en `remote/src/gateway/tools.js` (`LEVEL`); la tele se la ofrece al Fogar Gateway.
 
 ## Una capacidad nueva
 
@@ -197,13 +197,11 @@ Sin `TV_ADB` todo sigue como antes (volumen de PipeWire).
    `systemctl --user restart fogar-tv`.
    Con la IP fija en el router (la conexión ADB va por IP). En `spotifyd.conf`, `initial_volume = 100`: el volumen de Spotify
    es el de la tele. `scripts/doctor.sh` comprueba que `adb -s $TV_ADB get-state` diga `device`.
-6. Si ha cambiado `mcp/` (herramientas nuevas para Fogar): reiniciar el cliente del MCP a mano
-   (`systemctl --user restart openclaw-gateway`; deja vivos los procesos del MCP viejo) y añadir las herramientas a su skill.
 
 ## Pruebas
 
 ```
-npm ci && (cd remote && npm ci) && (cd mcp && npm ci)   # la primera vez: raíz, servidor y MCP (test/mcp.test.js lo necesita)
+npm ci && (cd remote && npm ci)    # la primera vez: raíz y servidor
 npm run verify                     # lint (eslint) + tipos (tsc) + pruebas, todo desde la raíz
 npm test                           # solo las pruebas: node --test test/*.test.js test/unit/*.test.js
 ```
@@ -240,7 +238,7 @@ Si un fichero nuevo hace lo mismo, añadirlo a esa lista (corta a propósito).
   ```
 
   Si avisa de que cambiaron las plantillas (`systemd/`, `config/`, nginx), `scripts/install.sh`; si cambió el kiosco,
-  `sudo systemctl restart fogar-tv-kiosk`. Si cambió el MCP, `(cd mcp && npm ci)`. Una variable nueva en
+  `sudo systemctl restart fogar-tv-kiosk`. Una variable nueva en
   `config/screen.env.example` no se copia sola a `screen.env`: añadirla a mano si se quiere otro valor.
 - **Salud** tras reiniciar: `scripts/doctor.sh` (no cambia nada; sale con 1 si algo falla). Comprueba los servicios
   (`fogar-tv`, `fogar-tv-mdns`, `fogar-tv-spotify` si está habilitado, `fogar-tv-kiosk`), «CDP conectado»
@@ -318,8 +316,7 @@ En los ejemplos, el clon está en `~/tv`.
    `systemctl disable --now tv-kiosk.service` y arrancan el nuevo). La pantalla se reinicia y `kiosk-session.sh` mueve
    `~/tv/chrome-profile` a `$TV_STATE_DIR/chrome-profile` (las sesiones de Netflix, YouTube… se conservan).
 7. `scripts/doctor.sh` otra vez: todo con ✓. Los móviles emparejados siguen funcionando (mismos `devices.json` y token).
-   Si el MCP de OpenClaw o de Claude tenía `TV_TOKEN_FILE=~/tv/remote/token`, quitarlo (por defecto ya lee
-   `~/.local/state/fogar-tv/token`) y `(cd mcp && npm ci)`. Si había un sitio de nginx propio para `mando.local`,
+   Si había un sitio de nginx propio para `mando.local`,
    cambiarlo por el que genera el instalador o dejarlo si apunta al mismo puerto.
 8. **Limpieza**, cuando todo lleve unos días bien: borrar `~/.config/systemd/user/{tv-remote,tv-mdns,spotifyd}.service`
    y `systemctl --user daemon-reload`; `sudo rm /etc/systemd/system/tv-kiosk.service && sudo systemctl daemon-reload`;

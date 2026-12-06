@@ -1,11 +1,9 @@
 'use strict';
-// Las herramientas `tv_*` de la tele, en un solo sitio: nombre, descripción, esquema (zod) y manejador. Las usan el MCP
-// `tv-canvas` (mcp/server.js, por HTTP) y el gateway (src/gateway/tools.js, en proceso) mientras convivan.
-// `z` se inyecta: el MCP pasa su zod 3 (el de su SDK) y el servidor zod/v4 (para sacar el JSON Schema); por eso los
-// esquemas usan solo lo que es igual en los dos (z.record con clave y valor, nada de .strict()).
+// Las herramientas `tv_*` de la tele, en un solo sitio: nombre, descripción, esquema (zod) y manejador. Las usa el
+// gateway (src/gateway/tools.js, en proceso). `z` se inyecta (el servidor pasa zod/v4, para sacar el JSON Schema).
 // `run(args, io)`: io = { cmd(m), state(), events(since), audience? }. Devuelve el JSON de la orden ({error} si falla).
-//   audience: el público de la llamada del gateway ({kind, user_id?, profile?}); el MCP no lo trae (uso de siempre).
-// `text(j, args)`: lo que dice el MCP si va bien (si no, el JSON). `image`: el MCP la devuelve como imagen.
+//   audience: el público de la llamada del gateway ({kind, user_id?, profile?}).
+// shortcut: `text(j, args)` e `image` eran para el MCP tv-canvas (borrado); hoy no los lee nadie. Quitarlos en otra PR.
 // `timeout_s`: lo que espera el gateway (20). El nivel de cada una para el gateway está en src/gateway/tools.js (LEVEL).
 
 // lo de Netflix que es de una persona: solo con el perfil enlazado de quien pregunta (nunca el de por defecto)

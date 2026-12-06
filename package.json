@@ -12,8 +12,7 @@
     "verify": "npm run lint && npm run check && npm test",
     "e2e:reposo": "npm --prefix e2e run reposo",
     "e2e:solapes": "npm --prefix e2e run solapes --",
-    "e2e:mando": "npm --prefix e2e run mando",
-    "sync-plugin": "bash scripts/sync-plugin.sh"
+    "e2e:mando": "npm --prefix e2e run mando"
   },
   "devDependencies": {
     "@eslint/js": "9.39.5",
