@@ -1,0 +1,21 @@
+version: 2
+updates:
+  # Una PR por ecosistema y carpeta y semana, no una por dependencia.
+  - package-ecosystem: npm
+    directories: ["/", "/remote", "/mcp", "/e2e"]
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3 # no se proponen versiones publicadas hace menos de 3 días
+    groups:
+      npm:
+        patterns: ["*"]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ["*"]

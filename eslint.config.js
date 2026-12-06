@@ -29,7 +29,7 @@ module.exports = [
       '**/node_modules/',
       'e2e/capturas/', 'e2e/capturas-mando/', 'e2e/capturas-tele/', // salida de las capturas (e2e/*-capturas.js)
       'tmp/', 'stage/', 'backup/', 'chrome-profile/', 'spotify/', // estado local (ver .gitignore)
-      '.claude/',
+      '.claude/', '.agents/', // skills copiadas de fogar-skills (sync semanal)
     ],
   },
   js.configs.recommended,

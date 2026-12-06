@@ -1,0 +1,27 @@
+# Release común de fogarhome (fogarhome/.github): versión, CHANGELOG, tag y GitHub Release con
+# fogar-tv-<versión>.tar.gz (los ficheros del repo sin las skills copiadas, con la versión ya escrita),
+# SHA256SUMS y attestation.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  release:
+    uses: fogarhome/.github/.github/workflows/release.yml@main
+    # Los secretos del environment release (clave del bot) solo llegan a un workflow de otro repo así.
+    secrets: inherit
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    with:
+      version-cmd: npm version --ignore-scripts --no-git-tag-version --allow-same-version "$VERSION"
+      build: >-
+        mkdir -p dist &&
+        git ls-files -z -- . ':!:.agents' ':!:.claude' | tar --null -T - -czf "dist/fogar-tv-$VERSION.tar.gz" --transform "s,^,fogar-tv-$VERSION/,"
+      commit-assets: CHANGELOG.md package.json package-lock.json
