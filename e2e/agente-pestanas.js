@@ -358,7 +358,7 @@ const r0 = n => Math.round(n);
     const bad = [];
     const R = await rig([{ key: 'reposo', url: base() + '/' }, { key: 'netflix', url: app() + '/catalogo' }], { video: true });
     const { view } = R, A = R.tabs.reposo, B = R.tabs.netflix;
-    let sw1 = 0, sw2 = 0, end = 0;
+    let sw1, sw2 = 0, end;
     try {
       await front(R, 'reposo');
       await idle(A);

@@ -63,7 +63,7 @@ const thumbs = id => [`https://i.ytimg.com/vi/${id}/hq720.jpg`, `https://i.ytimg
  *   pantalla completa). self: origen del servidor, para las imágenes de la tarjeta. beforePlay: va a ponerse el vídeo,
  *   antes de navegar (la conversación enseña su tarjeta y su ▶); se espera a que acabe
  */
-module.exports = function createYoutube({ cdp, nav, key = () => {}, self = '', log = () => {}, wait = ms => new Promise(r => setTimeout(r, ms)), now = Date.now, get = fetch, beforePlay = () => {} }) {
+function createYoutube({ cdp, nav, key = () => {}, self = '', log = () => {}, wait = ms => new Promise(r => setTimeout(r, ms)), now = Date.now, get = fetch, beforePlay = () => {} }) {
   /** @param {string} expression */
   const ev = async expression => (await cdp.call('Runtime.evaluate', { expression, returnByValue: true }))?.result?.value;
   /** @param {string} expr @param {(v: any) => boolean} ok @param {number} ms */
@@ -182,5 +182,4 @@ module.exports = function createYoutube({ cdp, nav, key = () => {}, self = '', l
   };
 };
 
-module.exports.isYoutube = isYoutube;
-module.exports.pgResults = pgResults;
+module.exports = Object.assign(createYoutube, { isYoutube, pgResults });

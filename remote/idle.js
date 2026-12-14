@@ -568,6 +568,4 @@ function agentContextOf({ cfg, profile, idle, music }) {
   };
 }
 
-module.exports = createIdle;
-module.exports.ambientOf = ambientOf;
-module.exports.agentContextOf = agentContextOf;
+module.exports = Object.assign(createIdle, { ambientOf, agentContextOf });

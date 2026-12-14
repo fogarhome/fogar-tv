@@ -233,7 +233,7 @@ let listed = 0;                                          // número de la petici
 export async function loadMissed(call = rpc) {
   const me = ++listed;
   emptyList('Cargando…');
-  /** @type {any} */ let r = null;
+  /** @type {any} */ let r;
   try { r = await call({ t: 'missed', op: 'list' }); } catch { r = null; }
   if (me !== listed) return;
   if (!r || r.error) return emptyList((r && r.error) || 'No he podido cargar los avisos');
@@ -250,7 +250,7 @@ export async function loadMissed(call = rpc) {
 /** «Descartar»: los marca vistos (el servidor avisa a todos los mandos y a la tele) y vacía la lista. @param {typeof rpc} [call] */
 export async function discardMissed(call = rpc) {
   listed++;                                              // una lista que aún venga ya no se pinta encima
-  /** @type {any} */ let r = null;
+  /** @type {any} */ let r;
   try { r = await call({ t: 'missed', op: 'seen' }); } catch { return emptyList('No he podido descartar los avisos'); }
   if (r && r.error) return emptyList(r.error);
   emptyList('Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.');
