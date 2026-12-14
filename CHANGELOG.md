@@ -1,3 +1,11 @@
+# Changelog
+
+## [1.0.2](https://github.com/fogarhome/fogar-tv/compare/v1.0.1...v1.0.2) (2026-12-14)
+
+### Bug Fixes
+
+* adapt the code to eslint 10 and TypeScript 7; keep @types/node on the runtime major ([28cc813](https://github.com/fogarhome/fogar-tv/commit/28cc8130c0155e19ea74c502a5fe45f6a299c0cb))
+
 ## [1.0.1](https://github.com/fogarhome/fogar-tv/compare/v1.0.0...v1.0.1) (2026-12-06)
 
 ### Bug Fixes
