@@ -131,7 +131,7 @@ function createAndroidTv({ addr, input, tdt = '', log, adb }) {
     } catch (e) {
       stale = true;
       if (/unauthorized/.test(String(/** @type {Error} */ (e).message))) log.info('tele: ADB sin autorizar; acepta el aviso «¿Permitir depuración?» en la tele');
-      throw new Error('La tele no responde');
+      throw new Error('La tele no responde', { cause: e });
     }
   }
   // input arranca un proceso Java en cada llamada: hasta 6,7 s medidos al despertar la tele, más que los 3 s del resto
