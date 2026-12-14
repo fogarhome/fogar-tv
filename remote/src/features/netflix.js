@@ -55,7 +55,7 @@ const STALE_MS = 30 * 60e3;
  *   beforePlay: va a ponerse un título, antes de traer Netflix al frente (la conversación enseña su tarjeta y su ▶);
  *   se espera a que acabe
  */
-module.exports = function createNetflix({ cdp, cfg, store, log = () => {}, wait = ms => new Promise(r => setTimeout(r, ms)), now = Date.now, onLeave = () => {}, beforePlay = () => {} }) {
+function createNetflix({ cdp, cfg, store, log = () => {}, wait = ms => new Promise(r => setTimeout(r, ms)), now = Date.now, onLeave = () => {}, beforePlay = () => {} }) {
   /** @type {Data} */
   const data = { profiles: {}, titles: {}, ...(store.load() || {}) };
   const save = () => { try { store.save(data); } catch (e) { log('netflix: no se pudo guardar: ' + e.message); } };
@@ -345,5 +345,4 @@ module.exports = function createNetflix({ cdp, cfg, store, log = () => {}, wait 
   };
 };
 
-module.exports.isNetflix = isNetflix;
-module.exports.norm = norm;
+module.exports = Object.assign(createNetflix, { isNetflix, norm });

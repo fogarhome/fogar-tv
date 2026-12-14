@@ -214,7 +214,7 @@ module.exports = function createKeyboard({ cdp, log, clients, devOf }) {
     const k = fieldQ.enq;
     if (fieldQ.done >= k) return null;
     fieldQ.barrier = Math.max(fieldQ.barrier, k);
-    return new Promise(r => { const w = { k, r }; fieldQ.wait.push(w); setTimeout(() => { fieldQ.wait = fieldQ.wait.filter(x => x !== w); r(); }, 3000); });
+    return new Promise(r => { const w = { k, r }; fieldQ.wait.push(w); setTimeout(() => { fieldQ.wait = fieldQ.wait.filter(x => x !== w); r(undefined); }, 3000); });
   }
   const BOOT = crypto.randomBytes(4).toString('hex'); // la página reinicia su secuencia si cambia (servidor reiniciado)
   let fieldN = 0;

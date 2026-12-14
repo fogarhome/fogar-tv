@@ -97,7 +97,7 @@ const NO_SPEAKER = { start() {}, write() {}, end() {}, stop() {} };
  *   noVoiceMs?: number, speakerLatencyMs?: number,
  * }} deps
  */
-module.exports = function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log = { info() {}, warn() {} }, finalMs = 8000, heardTailMs = 2000, turnIdleMs = 150000, maxVoiceMs = 32000, audioTailMs = 3000, playMarginMs = 300,
+function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log = { info() {}, warn() {} }, finalMs = 8000, heardTailMs = 2000, turnIdleMs = 150000, maxVoiceMs = 32000, audioTailMs = 3000, playMarginMs = 300,
   noVoiceMs = NO_VOICE_MS, speakerLatencyMs = SPEAKER_LATENCY_MS }) {
   const { askPrefix: ASK_PREFIX, askGuest: ASK_GUEST } = prompts(cfg.NAME, cfg.OWNER);
   /** El turno en curso: quién preguntó, el id que le da el Gateway (tras turn_start) y la respuesta acumulada.
@@ -572,4 +572,4 @@ module.exports = function createTalk({ gw, cfg, media, view = NO_VIEW, speaker =
     ],
   };
 };
-module.exports.prompts = prompts;
+module.exports = Object.assign(createTalk, { prompts });

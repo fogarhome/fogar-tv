@@ -176,5 +176,4 @@ function createTele({ tv, state, broadcast, watched, pause, onOff, log }) {
   return { start: tick, ensureFogar, withScreen, commands };
 }
 
-module.exports = createTele;
-module.exports.SCREEN = SCREEN;
+module.exports = Object.assign(createTele, { SCREEN });

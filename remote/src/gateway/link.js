@@ -51,7 +51,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     const want = !!key && !!client && status !== 'unpaired' && status !== 'revoked' && status !== 'incompatible';
     if (!want) return stopEvents();
     if (events) return;
-    let base = '';
+    /** @type {string} */ let base;
     try { base = httpOf(envUrl || store.load().url); } catch { return; }
     const ev = makeEvents({ base, key, log, tools });
     ev.on(e => {
