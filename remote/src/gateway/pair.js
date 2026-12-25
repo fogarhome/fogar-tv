@@ -16,17 +16,17 @@ const SCOPES = ['conversations:write', 'tools:provide'];
 const cleanCode = v => { const s = String(v ?? '').replace(/[\s-]/g, ''); return /^\d{6}$/.test(s) ? s : null; };
 
 /**
- * @param {{ http: string, code: string, name: string, fetchImpl?: typeof fetch, timeoutMs?: number }} o
+ * @param {{ http: string, code: string, name: string, installationId: string, fetchImpl?: typeof fetch, timeoutMs?: number }} o
  * @returns {Promise<{ key: string, name: string, version: string } | { error: string }>}
  */
-async function redeem({ http, code, name, fetchImpl = fetch, timeoutMs = 8000 }) {
+async function redeem({ http, code, name, installationId, fetchImpl = fetch, timeoutMs = 8000 }) {
   const c = cleanCode(code);
   if (!c) return { error: 'El código son 6 cifras' };
   let r;
   try {
     r = await fetchImpl(`${http}/pair`, {
       method: 'POST', headers: { 'content-type': 'application/json' }, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
-      body: JSON.stringify({ code: c, name: String(name || '').slice(0, 80) || null, client_type: CLIENT_TYPE, output_mode: OUTPUT_MODE, scopes: SCOPES }),
+      body: JSON.stringify({ code: c, name: String(name || '').slice(0, 80) || null, client_type: CLIENT_TYPE, output_mode: OUTPUT_MODE, scopes: SCOPES, installation_id: installationId }),
     });
   } catch { return { error: 'El gateway no responde' }; }
   if (r.status === 400) return { error: 'Código no válido o caducado' };
