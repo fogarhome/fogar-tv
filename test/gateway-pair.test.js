@@ -94,8 +94,8 @@ test('redeem pide scopes [\'conversations:write\', \'tools:provide\'] y lee toke
   const g = await fakeGw();
   const base = `http://${g.host}`;
   try {
-    assert.deepEqual(await pair.redeem({ http: base, code: '12 34 56', name: 'Salón' }), { key: 'clave-secreta', name: 'green-house', version: '2.0.0' });
-    assert.deepEqual(g.got[0], { code: '123456', name: 'Salón', client_type: 'screen', output_mode: ['audio', 'text', 'status'], scopes: ['conversations:write', 'tools:provide'] });
+    assert.deepEqual(await pair.redeem({ http: base, code: '12 34 56', name: 'Salón', installationId: 'i'.repeat(32) }), { key: 'clave-secreta', name: 'green-house', version: '2.0.0' });
+    assert.deepEqual(g.got[0], { code: '123456', name: 'Salón', client_type: 'screen', output_mode: ['audio', 'text', 'status'], scopes: ['conversations:write', 'tools:provide'], installation_id: 'i'.repeat(32) });
     assert.deepEqual(await pair.redeem({ http: base, code: '999999', name: 'x' }), { error: 'Código no válido o caducado' });
     assert.deepEqual(await pair.redeem({ http: base, code: '12', name: 'x' }), { error: 'El código son 6 cifras' });
     assert.equal(g.got.length, 2, 'un código mal formado no llega al gateway');
@@ -218,11 +218,30 @@ test('orden pair: comprueba que es un Fogar, canjea, guarda y conecta; la clave 
     const r = await run({ op: 'pair', host: g.host, code: '123456' });
     assert.deepEqual(r, { status: 'ok', name: 'green-house', host: '127.0.0.1', manual: false, events: 'off' });
     assert.ok(!JSON.stringify(r).includes('clave-secreta'));
-    assert.deepEqual(store.load(), { url: `ws://${g.host}/ws/stream`, key: 'clave-secreta', name: 'green-house', manual: false, hold: false });
+    assert.deepEqual(store.load(), { url: `ws://${g.host}/ws/stream`, key: 'clave-secreta', name: 'green-house', manual: false, hold: false, installationId: store.installationId() });
     assert.equal(made.at(-1).o.key, 'clave-secreta');
     assert.equal((await run({ op: 'pair', host: g.host, code: '123456', typed: true })).manual, true, 'escrita a mano: manual');
     assert.match((await run({ op: 'pair', host: '127.0.0.1:1', code: '123456' })).error, /No encuentro Fogar/);
     assert.deepEqual(await run({ op: 'forget' }), { status: 'unpaired', name: '', host: '127.0.0.1', manual: true, events: 'off' });
+  } finally { await g.stop(); }
+});
+
+test('la tele es siempre la misma: manda el mismo identificador al reintentar y tras olvidar la conexión; otra tele, otro', async () => {
+  const g = await fakeGw();
+  const { link, store } = mkLink(), other = mkLink();
+  const pairAs = (l, code) => createGatewayFeature({ link: l, name: 'Salón', agent: '', log: nolog }).commands[0].run({ t: 'gateway', op: 'pair', host: g.host, code });
+  try {
+    await pairAs(link, '000000');
+    await pairAs(link, '123456');
+    link.forget();
+    const r = await pairAs(link, '123456');
+    await pairAs(other.link, '123456');
+    const ids = g.got.map(j => j.installation_id);
+    assert.match(ids[0], /^[0-9a-f]{64}$/);
+    assert.deepEqual(ids.slice(0, 3), [ids[0], ids[0], ids[0]]);
+    assert.notEqual(ids[3], ids[0]);
+    assert.equal(createGatewayStore(store.file).installationId(), ids[0], 'también tras reiniciar');
+    assert.ok(!JSON.stringify([r, link.info(), link.status()]).includes(ids[0]), 'no llega al mando');
   } finally { await g.stop(); }
 });
 

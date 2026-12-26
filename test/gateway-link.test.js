@@ -34,12 +34,12 @@ function fakes() {
 
 test('store: sanea gateway.json, guarda con 0600 y mezcla los cambios', () => {
   const s = tmpStore();
-  assert.deepEqual(s.load(), { url: '', key: '', name: '', manual: false, hold: false });
+  assert.deepEqual(s.load(), { url: '', key: '', name: '', manual: false, hold: false, installationId: '' });
   s.save({ url: 'ws://gw:8004/ws/stream', key: 'k1', name: 'green-house' });
   assert.equal(fs.statSync(s.file).mode & 0o777, 0o600);
-  assert.deepEqual(s.save({ key: '' }), { url: 'ws://gw:8004/ws/stream', key: '', name: 'green-house', manual: false, hold: false });
+  assert.deepEqual(s.save({ key: '' }), { url: 'ws://gw:8004/ws/stream', key: '', name: 'green-house', manual: false, hold: false, installationId: '' });
   fs.writeFileSync(s.file, JSON.stringify({ url: 'http://no-ws', key: 3, manual: 'yes', hold: 'yes' }));
-  assert.deepEqual(s.load(), { url: '', key: '', name: '', manual: false, hold: false });
+  assert.deepEqual(s.load(), { url: '', key: '', name: '', manual: false, hold: false, installationId: '' });
   fs.writeFileSync(s.file, JSON.stringify({ hold: true }));
   assert.equal(s.load().hold, true, 'hold solo vale si es true de verdad');
 });
@@ -108,7 +108,7 @@ test('use(): cliente nuevo con la clave nueva, el viejo se cierra y los oyentes 
   l.on(ev => got.push(ev.type));
   assert.equal(await l.use({ url: 'ws://gw/ws/stream', key: 'k2', name: 'gh' }), 'ok');
   assert.equal(l.key(), 'k2');
-  assert.deepEqual(s.load(), { url: 'ws://gw/ws/stream', key: 'k2', name: 'gh', manual: false, hold: false });
+  assert.deepEqual(s.load(), { url: 'ws://gw/ws/stream', key: 'k2', name: 'gh', manual: false, hold: false, installationId: '' });
   const first = f.made[0];
   first.emit({ type: 'token' });
   await l.use({ url: 'ws://otro/ws/stream', key: 'k3' });
@@ -127,7 +127,7 @@ test('forget(): borra la clave, conserva la dirección escrita a mano y pasa a u
   l.forget();
   assert.equal(l.status().status, 'unpaired');
   assert.equal(f.made[0].closed, true);
-  assert.deepEqual(s.load(), { url: 'ws://gw/ws/stream', key: '', name: '', manual: true, hold: true });
+  assert.deepEqual(s.load(), { url: 'ws://gw/ws/stream', key: '', name: '', manual: true, hold: true, installationId: '' });
 });
 
 test('una sesión que se cierra tras estar lista (inactividad) no cambia el estado ni reconecta', async () => {

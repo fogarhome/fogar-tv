@@ -19,7 +19,7 @@ const pairDefault = require('../gateway/pair');
 function createGatewayFeature({ link, name, agent, port = discoverDefault.PORT, log, discover = discoverDefault, pair = pairDefault }) {
   /** @param {NonNullable<Awaited<ReturnType<typeof discoverDefault.probe>>>} g @param {string} code @param {boolean} manual */
   async function connect(g, code, manual) {
-    const r = await pair.redeem({ http: g.http, code, name });
+    const r = await pair.redeem({ http: g.http, code, name, installationId: link.installationId() });
     if ('error' in r) return r;
     log.info(`gateway: emparejada con ${r.name || g.name}`);
     await link.use({ url: g.ws, key: r.key, name: r.name || g.name, manual });

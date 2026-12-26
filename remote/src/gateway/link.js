@@ -142,6 +142,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     forget() { store.save({ key: '', name: '', hold: true }); rebuild(); },
     /** ¿Se quitó la conexión a propósito (olvidada o rechazada)? Entonces el emparejado automático no la rehace. */
     held: () => store.load().hold,
+    installationId: () => store.installationId(),
     /** Lo que ven todos los mandos: nunca la clave ni la dirección. */
     status: () => ({ status, name }),
     /** Para el admin: además, el equipo y si la dirección se escribió a mano. */
