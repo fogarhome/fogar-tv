@@ -5,7 +5,8 @@
 // y cada primer mensaje del WebSocket en `hands`. GET /events?audio=1 (SSE): exige `Authorization: Bearer <token que empiece por
 // keyPrefix>` (si no, 401), manda `retry: 1000` y `ready`, y deja abierto el stream; `pushEvent(obj, id?)` escribe un evento en
 // todos los streams abiertos (con `id` si se da; los `audio` no lo llevan) y `closeEvents()` los cierra (fin normal). Cada
-// petición queda en `eventReqs` ({ url, headers }).
+// petición queda en `eventReqs` ({ url, headers }). Temporizadores y avisos guardados (§21): `automations` y `notices` son lo que
+// devuelven GET /automations y /notices; los POST quedan en `noticeCalls` ({ id, what, body }) y `speech` es la voz (null: 503).
 const http = require('node:http');
 const path = require('node:path');
 const { WebSocketServer } = require(path.join(__dirname, '..', '..', 'remote', 'node_modules', 'ws'));
@@ -16,6 +17,7 @@ async function startFakeGateway({ name = 'green-house', code = '123456', keyPref
   const hands = [];
   const eventReqs = [];
   const catalogs = [], toolResults = [];   // PUT /tools/catalog y POST /tools/calls/{id} (#480)
+  const automations = [], notices = [], noticeCalls = [], voice = { /** @type {Buffer | null} */ speech: null };
   /** @type {Set<import('node:http').ServerResponse>} */ const streams = new Set();
   let n = 0;
   const srv = http.createServer((req, res) => {
@@ -44,6 +46,15 @@ async function startFakeGateway({ name = 'green-house', code = '123456', keyPref
         if (j.code !== code) return send(400, { detail: 'invalid or expired code' });
         return send(201, { client_id: 'c' + (++n), name: j.name, token: `${keyPrefix}-${n}`, scopes: j.scopes || [], gateway: { name, version: '5.1.0' } });
       }
+      if (req.method === 'GET' && req.url === '/automations') return send(200, { now: new Date().toISOString(), timezone: 'Europe/Madrid', automations });
+      if (req.method === 'GET' && req.url === '/notices') return send(200, { now: new Date().toISOString(), notices });
+      const nt = /^\/notices\/([\w-]+)\/(speech|seen|snooze)$/.exec(req.url || '');
+      if (req.method === 'POST' && nt) {
+        noticeCalls.push({ id: nt[1], what: nt[2], body: body ? JSON.parse(body) : null });
+        if (nt[2] !== 'speech') return send(200, {});
+        if (!voice.speech) return send(503, { detail: 'tts_unavailable' });
+        res.writeHead(200, { 'content-type': 'audio/pcm' }); return res.end(voice.speech);
+      }
       send(404, {});
     });
   });
@@ -58,7 +69,7 @@ async function startFakeGateway({ name = 'green-house', code = '123456', keyPref
   await new Promise(r => srv.listen(0, '127.0.0.1', r));
   const port = /** @type {any} */ (srv.address()).port;
   return {
-    eventReqs, catalogs, toolResults,
+    eventReqs, catalogs, toolResults, automations, notices, noticeCalls, voice,
     pushEvent: (ev, id) => { for (const r of streams) r.write(`${id != null ? `id: ${id}\n` : ''}data: ${JSON.stringify(ev)}\n\n`); },
     closeEvents: () => { for (const r of [...streams]) r.end(); },
     port, host: `127.0.0.1:${port}`, url: `ws://127.0.0.1:${port}/ws/stream`, pairs, hands, key: `${keyPrefix}-0`,

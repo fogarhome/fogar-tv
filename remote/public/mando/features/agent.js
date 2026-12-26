@@ -222,38 +222,70 @@ function stop() {
 }
 
 // ── avisos de Fogar que la tele no pudo enseñar (sin ver): un icono junto al acceso al agente, sin palabras; al tocarlo, la
-// lista (texto y hora) con «Descartar». El estado de la tele trae solo `unseen` (booleano); el texto sale de la orden `missed`
+// lista (texto y hora) con «Descartar»; los guardados del gateway (con `id`) llevan además «Hecho» y «Posponer 10 minutos». El estado de la tele trae solo `unseen` (booleano); el texto sale de la orden `missed`
 let unseen = false, perm = '';                           // hay avisos sin ver y el permiso del agente de este móvil
 /** El indicador, solo con avisos y con permiso del agente (el resto del agente se oculta con P.agent === 'off').
  *  @param {boolean | undefined} un @param {string} [p] */
 export function paintUnseen(un, p = perm) { $('#avI').hidden = !(un === true && p !== 'off'); }
+const NONE = 'Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.';
+/** @type {string[]} */ let shown = [];                  // los guardados a la vista: «Descartar» no da por visto uno que llegó después
 function emptyList(t) { const box = $('#avL'); box.textContent = ''; box.append(el('div', 'spEmpty', t)); $('#avSeen').hidden = true; }
 let listed = 0;                                          // número de la petición de la lista: la respuesta de una ya sustituida no se pinta
 /** La lista de avisos perdidos, del más nuevo al más viejo (como llega); el texto va con textContent. @param {typeof rpc} [call] */
 export async function loadMissed(call = rpc) {
   const me = ++listed;
+  shown = [];
   emptyList('Cargando…');
   /** @type {any} */ let r;
   try { r = await call({ t: 'missed', op: 'list' }); } catch { r = null; }
   if (me !== listed) return;
   if (!r || r.error) return emptyList((r && r.error) || 'No he podido cargar los avisos');
   const items = Array.isArray(r.items) ? r.items : [];
-  if (!items.length) return emptyList('Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.');
+  if (!items.length) return emptyList(NONE);
   const box = $('#avL'); box.textContent = '';
   for (const it of items) {
     const row = el('div', 'spIt avIt'), tx = el('div', 'tx');
     tx.append(el('div', 'avT', String(it.text || '')), el('div', 'b', agoLabel(Number(it.at) || Date.now(), Date.now())));
-    row.append(tx); box.append(row);
+    row.append(tx);
+    if (it.id) { shown.push(it.id); row.append(savedActions(it.id, row, call)); }
+    box.append(row);
   }
   $('#avSeen').hidden = false;
+}
+/** Los dos botones de un aviso guardado. Si sale bien, se va su fila; si no, se dice en ella y se puede repetir.
+ *  @param {string} id @param {HTMLElement} row @param {typeof rpc} call */
+function savedActions(id, row, call) {
+  const box = el('div', 'avA'), err = el('div', 'b avE');
+  const btns = [['done', 'Hecho'], ['snooze', 'Posponer 10 minutos']].map(([op, label]) => {
+    const b = /** @type {HTMLButtonElement} */ (el('button', 'bt', label));
+    b.type = 'button';
+    b.addEventListener('click', async () => {
+      buzz(8);
+      for (const x of btns) x.disabled = true;
+      err.textContent = '';
+      /** @type {any} */ let r;
+      try { r = await call({ t: 'missed', op, notice: id }); } catch { r = null; }
+      if (r && !r.error) {
+        row.remove();
+        shown = shown.filter(x => x !== id);
+        if (!$('#avL').children.length) emptyList(NONE);
+        return;
+      }
+      for (const x of btns) x.disabled = false;
+      err.textContent = (r && r.error) || 'No he podido avisar a Fogar. Prueba otra vez.';
+    });
+    return b;
+  });
+  box.append(...btns, err);
+  return box;
 }
 /** «Descartar»: los marca vistos (el servidor avisa a todos los mandos y a la tele) y vacía la lista. @param {typeof rpc} [call] */
 export async function discardMissed(call = rpc) {
   listed++;                                              // una lista que aún venga ya no se pinta encima
   /** @type {any} */ let r;
-  try { r = await call({ t: 'missed', op: 'seen' }); } catch { return emptyList('No he podido descartar los avisos'); }
+  try { r = await call({ t: 'missed', op: 'seen', ids: shown }); } catch { return emptyList('No he podido descartar los avisos'); }
   if (r && r.error) return emptyList(r.error);
-  emptyList('Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.');
+  emptyList(NONE);
 }
 
 export const agent = {

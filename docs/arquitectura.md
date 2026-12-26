@@ -209,7 +209,7 @@ guarda `hold: true` y no se vuelve a emparejar sola, tampoco tras reiniciar: haz
 |---|---|
 | Con Chrome (la pantalla) caído | No se puede pintar: el aviso va a «sin ver» |
 | Con `TV_ADB`: tele apagada, lectura de la tele ilegible, en TDT o en modo Tele (HDMI) | Fogar TV no está delante: no se pinta nada y el aviso va a «sin ver» |
-| De 23:00 a 8:00 (`TV_NOTICE_NIGHT`), con Fogar TV delante | Nunca habla, solo tarjeta |
+| De 23:00 a 8:00 (`TV_NOTICE_NIGHT`), con Fogar TV delante | Solo tarjeta (menos un temporizador pedido aquí, abajo) |
 | Netflix o vídeo en marcha, con Fogar TV delante | Solo tarjeta, sin voz |
 | Spotify sonando | Baja la música (`duck.js`) y habla |
 | En reposo | Habla |
@@ -225,6 +225,20 @@ en el gateway (paso fuera de este código: la tele no puede designarse sola). Un
 **Sin ver.** Un aviso (`origin: "push"`) que llega sin que Fogar TV esté delante, o con Chrome caído, se guarda en
 `missed.json` (5 como máximo, 24 h). Se enseña como un icono sin palabras: en el reposo de la tele (esquina, al volver a
 Fogar TV) y en el mando (junto a la cabecera de Fogar, con la lista y «Descartar»). No se reproduce la voz de un aviso viejo.
+
+**Temporizadores y avisos guardados** (`saved.js`; §21 del protocolo del gateway). El
+gateway los guarda y manda; la tele solo los enseña y los dice:
+
+- Lee `GET /automations` y `GET /notices` al conectar, tras un `resync` y con cada `automations_changed`; `notice` y
+  `notice_seen` llegan por `/events`. Un gateway anterior (404 o HTML) no da nada, sin error.
+- Cada temporizador en marcha sale en la isla y en el reposo, aparte de lo que pone `tv_activity`: ni su `clear` ni su tope
+  lo quitan. A cero se queda en `0:00` hasta que llega su aviso; cancelado, desaparece.
+- Cada aviso pasa por la tabla de arriba. **Excepción** (Sito, 2026-12-26): un temporizador que toca sonar aquí, con Fogar TV
+  delante, habla también de noche y con un vídeo. Si `ring` es `false`, solo tarjeta.
+- La voz se pide (`POST /notices/{id}/speech`) con la tarjeta ya puesta; sin ella, dos tonos. Se dice una vez; al arrancar, uno
+  de hace más de 10 minutos ya no se dice.
+- Decirlo no es atenderlo: sigue en «sin ver» (no se copia a `missed.json`) hasta «Hecho», «Posponer 10 minutos» o «Descartar»
+  en el mando, o hasta que se atiende en otro aparato; entonces la tele se calla y quita la tarjeta.
 
 ## Conversación en la tele: paneles vivos
 
@@ -452,7 +466,7 @@ valores por defecto, está en [config/screen.env.example](../config/screen.env.e
   (`8004`; el puerto del gateway que usan el emparejado automático en `127.0.0.1` y la búsqueda, y el de una dirección escrita sin puerto), `TV_AGENT` (vacío: lo decide el Gateway), `TV_SPEAKER_CMD` (altavoz de la tele), `TV_OWNER`
   (nombre del dueño en las instrucciones al agente; vacío = «el dueño»).
 - **Avisos**: `TV_AUTOPAIR` (`1`; emparejado automático con el gateway de este equipo; `0`/`off`/`false` lo apaga) y `TV_NOTICE_NIGHT`
-  (`23-8`; horas locales «desde-hasta», cruza la medianoche; en la noche un aviso nunca habla; `off` = sin noche).
+  (`23-8`; horas locales «desde-hasta», cruza la medianoche; en la noche un aviso nunca habla, salvo un temporizador pedido en la tele; `off` = sin noche).
 - **Tele**: `TV_ADB` (`ip:5555` de la tele; vacío = sin control nativo, el volumen vuelve a ser el de PipeWire) y `TV_INPUT`
   (id de la entrada HDMI de Fogar TV); `TV_TDT` (id de la entrada de antena: canales por número; vacío = sin canales). Necesita `adb` en el equipo y la depuración USB de la tele; ver
   [cómo se hace](como-se-hace.md#control-nativo-de-la-tele-por-adb).

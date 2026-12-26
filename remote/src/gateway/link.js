@@ -120,6 +120,15 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     return status;
   }
 
+  /** Petición HTTP al gateway con la clave vigente; lanza sin clave o sin red. @param {string} path @param {{ method?: string, body?: any, timeoutMs?: number }} [o] */
+  async function request(path, { method = 'GET', body, timeoutMs = 10_000 } = {}) {
+    if (!key) throw new Error('sin clave');
+    return fetch(httpOf(envUrl || store.load().url) + path, {
+      method, redirect: 'error', signal: AbortSignal.timeout(timeoutMs),
+      headers: { Authorization: `Bearer ${key}`, ...(body ? { 'content-type': 'application/json' } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+    });
+  }
+
   function manual() { if (envUrl) return envUrl; const c = store.load(); return c.manual ? c.url : ''; }
 
   rebuild();
@@ -136,6 +145,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     isReady: () => !!client && client.isReady(),
     /** @param {(ev: any) => void} fn */ onEvents(fn) { evSubs.add(fn); return () => { evSubs.delete(fn); }; },
     close() { if (client) client.close(); },
+    request,
     /** Emparejada: guarda la conexión nueva y cambia de cliente. @param {{ url: string, key: string, name?: string, manual?: boolean }} c */
     use(c) { store.save({ url: c.url, key: c.key, name: c.name || '', manual: !!c.manual, hold: false }); rebuild(); return check(); },
     /** Olvida la clave (la dirección escrita a mano se conserva) y deja la tele en espera: no se empareja sola al arrancar. */

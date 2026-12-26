@@ -444,6 +444,11 @@ a.bt{text-decoration:none}
 .avL{display:grid;gap:4px;margin-bottom:12px}
 .avIt{grid-template-columns:1fr;cursor:default}
 .avT{font-size:16px;line-height:1.35;overflow-wrap:anywhere;white-space:pre-wrap}
+.avA{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}
+.avA .bt{height:48px;padding:0 16px;font-size:14px}
+.avA .bt:disabled{opacity:.5}
+.avE{flex-basis:100%}
+.avE:empty{display:none}
 .avSeen{width:100%;height:50px;font-size:16px}
 .avSeen[hidden]{display:none}
 /* trackpad (la única superficie) y, al lado, el volumen flotando */

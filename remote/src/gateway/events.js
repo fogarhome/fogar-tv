@@ -23,13 +23,15 @@ const MIN_RETRY_MS = 250;   // suelo del `retry:` que manda el gateway (un `retr
 const LONG_STREAM_MS = 5000;
 
 /**
- * @typedef {{type:'ready',conversation?:string} | {type:'resync',conversation?:string}
+ * @typedef {{type:'ready',conversation?:string,fresh?:boolean} | {type:'resync',conversation?:string}
  *   | {type:'turn_start',turnId:string,conversation?:string,origin:string,by:{deviceId:string,name:string,self:boolean}|null}
  *   | {type:'token',turnId:string,conversation?:string,text:string}
  *   | {type:'audio',turnId:string,conversation?:string,pcm:Buffer}
  *   | {type:'turn_end',turnId:string,conversation?:string,reason:string}
  *   | {type:'turn_error',turnId:string,message:string,conversation?:string}
- *   | {type:'rejected'} | {type:'refused',reason:string} | {type:'stopped'} | ToolCall} EventsEvent
+ *   | {type:'rejected'} | {type:'refused',reason:string} | {type:'stopped'} | ToolCall
+ *   | {type:'automations_changed'} | {type:'notice',notice:any} | {type:'notice_seen',id:string}} EventsEvent
+ *   ready.fresh: se acaba de conectar o venía de un corte (no es la reapertura normal de cada ~25 s)
  * @typedef {{type:'tool_call',callId:string,tool:string,args:object,audience:object|null,conversation?:string,deadlineMs:number|null}} ToolCall
  * @typedef {{ buildCatalog: () => any, dispatch: (ev: ToolCall, post: (callId: string, result: any) => Promise<any>) => Promise<void> }} Tools
  */
@@ -58,6 +60,9 @@ function normalize(j) {
       if (typeof j.call_id !== 'string' || !j.call_id || typeof j.tool !== 'string') return null;
       return { type: 'tool_call', callId: j.call_id, tool: j.tool, args: isPlain(j.args) ? j.args : {}, audience: isPlain(j.audience) ? j.audience : null,
         ...conv, deadlineMs: typeof j.deadline_ms === 'number' ? j.deadline_ms : null };
+    case 'automations_changed': return { type: 'automations_changed' };   // los guardados (§21): features/saved.js
+    case 'notice': return isPlain(j.notice) && typeof j.notice.id === 'string' ? { type: 'notice', notice: j.notice } : null;
+    case 'notice_seen': return typeof j.id === 'string' ? { type: 'notice_seen', id: j.id } : null;
     default: return null;
   }
 }
@@ -137,7 +142,7 @@ function createEventsClient({ base, key, log, fetchImpl = fetch, retryMs = 1000,
         const ev = normalize(j);
         if (!ev) return;
         if (ev.type === 'tool_call') { if (tools) call(ev); return; }
-        if (ev.type === 'ready') { fails = 0; if (state !== 'ok') { state = 'ok'; log.info('events: conectado'); } }
+        if (ev.type === 'ready') { fails = 0; ev.fresh = state !== 'ok'; if (state !== 'ok') { state = 'ok'; log.info('events: conectado'); } }
         emit(ev);
         if (ev.type === 'ready') declare();
       },

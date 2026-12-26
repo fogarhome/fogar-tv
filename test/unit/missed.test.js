@@ -112,3 +112,22 @@ test('missed: lo leído del disco se sanea (tipos, texto, fechas, 5 últimos) y 
   const many = Array.from({ length: 8 }, (_, i) => ({ text: 't' + i, at: NOW - 100 + i, conversation: 'c' }));
   assert.deepEqual(from(many).list().map(x => x.text), ['t7', 't6', 't5', 't4', 't3']);
 });
+
+test('missed: la lista junta los guardados del gateway; done y snooze van a él; seen solo marca los que se veían', async () => {
+  const calls = [];
+  let ok = true;
+  const saved = { list: () => [{ id: 'n1', text: 'Pasta', at: 50 }, { id: 'n2', text: 'Llamar', at: 5 }],
+    seen: async id => { calls.push(['seen', id]); return ok; }, snooze: async id => { calls.push(['snooze', id]); return ok; } };
+  const m = createMissed({ store: mem(), now: () => 10, saved: () => saved });
+  m.add({ text: 'del agente', conversation: 'c' });
+  const run = o => m.commands.find(c => c.t === 'missed').run(o, {});
+  assert.deepEqual((await run({ op: 'list' })).items.map(x => x.text), ['Pasta', 'del agente', 'Llamar']);
+  assert.deepEqual(await run({ op: 'done', notice: 'n1' }), { ok: 1 });
+  assert.deepEqual(await run({ op: 'snooze', notice: 'n2' }), { ok: 1 });
+  assert.deepEqual(await run({ op: 'done', notice: '../otra' }), { ok: 1 }, 'uno que no está no llega al gateway');
+  assert.deepEqual(calls, [['seen', 'n1'], ['snooze', 'n2']]);
+  ok = false;
+  assert.ok((await run({ op: 'seen', ids: ['n2'] })).error);
+  assert.deepEqual(calls.at(-1), ['seen', 'n2']);
+  assert.equal(m.count(), 0);
+});

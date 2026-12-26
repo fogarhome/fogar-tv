@@ -397,3 +397,24 @@ test('con movimiento reducido (o calma) el icono no anima', () => {
   const kf = idleCss.match(/@keyframes unseenBreath\{([\s\S]*?)\}\}?\n/)[0];
   assert.doesNotMatch(kf, /transform|filter|scale/);
 });
+
+// ───────── temporizadores del gateway (setTimers): aparte de las actividades del agente
+test('setTimers: van delante, y ni clear, ni end, ni el tope de 12 del agente los quitan', t => {
+  const { idle } = make(t);
+  const acts = () => JSON.parse(idle.payload()).acts;
+  const end = Date.now() + 60_000;
+  idle.setTimers([{ id: 'a1', title: 'Pasta', endsAt: end, duration: 600_000, updated: 1, done: false }]);
+  for (let i = 0; i < 14; i++) idle.activity({ op: 'set', id: 'x' + i, title: 'n' + i });
+  assert.equal(acts().length, 13);
+  assert.deepEqual([acts()[0].id, acts()[0].title, acts()[0].endsAt, acts()[0].kind], ['gw:a1', 'Pasta', end, 'timer']);
+  assert.ok(!idle.activity({ op: 'list' }).acts.some(a => a.title === 'Pasta'), 'el agente no los ve: puede ser texto de alguien');
+  assert.ok(idle.activity({ op: 'end', id: 'gw:a1' }).error);
+  idle.activity({ op: 'clear' });
+  assert.deepEqual(acts().map(a => a.id), ['gw:a1']);
+  t.mock.timers.tick(120_000);
+  assert.equal(acts()[0].done, false, 'a cero no se da por acabado solo');
+  idle.setTimers([{ id: 'a1', title: 'Pasta', endsAt: end, duration: 600_000, updated: 2, done: true }]);
+  assert.deepEqual([acts()[0].done, acts()[0].subtitle], [true, '¡Tiempo!']);
+  idle.setTimers([]);
+  assert.deepEqual(acts(), []);
+});

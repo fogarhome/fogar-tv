@@ -79,6 +79,7 @@ function createIdle(o) {
   let lastUse = Date.now();
   let weather = null, music = null, profile = 'day', lastMusic = null;
   const acts = new Map(); let actSeq = 0;
+  let saved = [];               // los temporizadores del gateway (features/saved.js): el agente no los toca (activity) ni cuentan en su tope
   const timers = new Map();
   const clients = new Set();
 
@@ -226,7 +227,19 @@ function createIdle(o) {
   const pub = a => ({ id: a.id, kind: a.kind, title: a.title, subtitle: a.subtitle, icon: a.icon, accent: a.accent,
     progress: a.progress, endsAt: a.endsAt, startAt: a.startAt, duration: a.duration, done: a.done, priority: a.priority,
     updated: a.updated, quiet: a.quiet, value: a.value });
-  const actList = () => [...acts.values()].sort((a, b) => (b.done - a.done) || (b.priority - a.priority) || (b.updated - a.updated)).map(pub);
+  const agentActs = () => [...acts.values()].sort((a, b) => (b.done - a.done) || (b.priority - a.priority) || (b.updated - a.updated)).map(pub);
+  const anyActs = () => acts.size + saved.length > 0;
+  // a igual prioridad, los temporizadores del gateway (el que antes acaba, primero) van delante de lo del agente
+  const actList = () => [...saved, ...agentActs()].sort((a, b) => (b.done - a.done) || (b.priority - a.priority));
+  /** @param {{ id: string, title: string, endsAt: number, duration: number, updated: number, done: boolean }[]} l */
+  function setTimers(l) {
+    // los dos puntos del id no los admite activity: ninguna del agente puede llamarse igual. Sin acento: el de Fogar
+    const next = l.map(t => pub({ ...t, id: 'gw:' + t.id, title: str(t.title, 80), kind: 'timer', subtitle: t.done ? '¡Tiempo!' : '', icon: '', accent: '',
+      progress: t.done ? 1 : null, startAt: null, duration: t.duration || null, priority: 0, quiet: false, value: '' }));
+    if (JSON.stringify(next) === JSON.stringify(saved)) return;
+    saved = next;
+    push();
+  }
   const str = (v, n) => String(v ?? '').slice(0, n);
   function clearTimers(id) { for (const k of ['end', 'ttl']) { const t = timers.get(id + k); if (t) { clearTimeout(t); timers.delete(id + k); } } }
   function actSet(m) {
@@ -348,8 +361,8 @@ function createIdle(o) {
   }
   function overlay() {
     if (!cdp.session || isIdle(state.url)) return;
-    if (!acts.size && !overlayOn) return;
-    overlayOn = acts.size > 0;
+    if (!anyActs() && !overlayOn) return;
+    overlayOn = anyActs();
     const src = islandSrc(); if (!src) return;
     const expr = `(()=>{${src}\n;window.TVIsland&&window.TVIsland.render(${JSON.stringify(actList())},${Date.now()})})()`;
     cdp.call('Runtime.evaluate', { expression: expr }).catch(() => {});
@@ -359,7 +372,7 @@ function createIdle(o) {
     ambKey = JSON.stringify(ambientOf({ idle: isIdle(url), profile, music, unseen: unseen() })); // el estado de la página ya se difunde
     for (const t of navT) clearTimeout(t);
     navT = [];
-    if (!acts.size || isIdle(url)) { if (isIdle(url)) overlayOn = false; return; }
+    if (!anyActs() || isIdle(url)) { if (isIdle(url)) overlayOn = false; return; }
     overlayOn = true;
     navT = [700, 2500, 6000].map(ms => setTimeout(overlay, ms)); // la página nueva puede tardar en estar lista
   }
@@ -500,7 +513,7 @@ function createIdle(o) {
     if (op === 'set') return actSet(m);
     if (op === 'end') return actEnd(m.id);
     if (op === 'clear') { for (const id of [...acts.keys()]) clearTimers(id); acts.clear(); push(); return { ok: 1 }; }
-    if (op === 'list') return { acts: actList() };
+    if (op === 'list') return { acts: agentActs() };
     return { error: 'op debe ser set, end, clear o list' };
   }
 
@@ -519,14 +532,14 @@ function createIdle(o) {
   return {
     fresh,
     refresh: push,                                  // cambió algo que la pantalla enseña por su cuenta (avisos sin ver): se empuja ya
-    URL_IDLE, isIdle, touch, onNav, run, activity, art, setMusic, ambient, watching: () => clients.size > 0 && cfg.music,
+    URL_IDLE, isIdle, touch, onNav, run, activity, setTimers, art, setMusic, ambient, watching: () => clients.size > 0 && cfg.music,
     nfxChanged: () => push(),                       // hay datos nuevos de «Seguir viendo»
     suggest: () => wantSuggestions(),               // lo que enseña ahora «Seguir viendo» (pruebas, depuración)
     payload,                                        // lo que recibe la página del reposo (pruebas)
     /** Lo que la capa del agente necesita del reposo (server.js le añade el contexto de la página). */
     agentContext: () => agentContextOf({ cfg, profile, idle: isIdle(state.url), music }),
     upgrade: (req, socket, head) => wss.handleUpgrade(req, socket, head, ws => wss.emit('connection', ws)),
-    info: () => ({ profile, idle: isIdle(state.url), acts: acts.size }),
+    info: () => ({ profile, idle: isIdle(state.url), acts: acts.size + saved.length }),
     focused: () => focused,                         // qué tiene el foco en el inicio (null: nada); lo dice la página
     setFocused,                                     // (pruebas: lo que mandaría la página por /idle-ws)
   };

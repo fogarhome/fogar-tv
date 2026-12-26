@@ -427,7 +427,7 @@ test('mando: agent.js pasa los `form` y `hidden` de talk al control de formato y
 function fakeMissedDom() {
   const node = (tag = 'div') => ({ tag, hidden: false, attrs: {}, children: [], className: '', _t: '', listeners: {},
     set textContent(v) { this._t = String(v); this.children = []; }, get textContent() { return this._t + this.children.map(c => c.textContent).join(''); },
-    setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, append(...c) { this.children.push(...c); },
+    setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, append(...c) { for (const x of c) x.parent = this; this.children.push(...c); }, remove() { this.parent.children = this.parent.children.filter(x => x !== this); },
     addEventListener(ev, fn) { this.listeners[ev] = fn; } });
   const els = { '#avI': node('button'), '#avL': node(), '#avSeen': node('button') };
   els['#avI'].hidden = true;
@@ -465,13 +465,35 @@ test('mando: la lista de avisos pide missed:list, enseña texto y hora con textC
     assert.match(rows[1].textContent, /hace 3 h/);
     assert.equal(dom.els['#avSeen'].hidden, false);
     await discardMissed(async o => { calls.push(o); return { ok: 1 }; });
-    assert.deepEqual(calls[1], { t: 'missed', op: 'seen' });
+    assert.deepEqual(calls[1], { t: 'missed', op: 'seen', ids: [] });
     assert.equal(dom.els['#avL'].children.length, 1, 'queda solo el mensaje de que no hay nada');
     assert.match(dom.els['#avL'].textContent, /Nada pendiente/);
     assert.equal(dom.els['#avSeen'].hidden, true, 'sin avisos no hay qué descartar');
     // un error se dice y no se vacía nada
     await loadMissed(async () => ({ error: 'Sin permiso' }));
     assert.match(dom.els['#avL'].textContent, /Sin permiso/);
+  });
+});
+
+test('mando: un aviso guardado lleva «Hecho» y «Posponer 10 minutos»; si falla se dice en su fila y «Descartar» solo nombra los que se ven', async () => {
+  const { loadMissed, discardMissed } = await agentMod();
+  const dom = fakeMissedDom(), calls = [], at = Date.now();
+  let answer = { error: 'No he podido avisar a Fogar. Prueba otra vez.' };
+  const call = async o => { calls.push(o); return o.op === 'list' ? { items: [{ id: 'n1', text: 'Pasta', at }, { id: 'n2', text: 'Llamar', at }, { text: 'Del agente', at }] } : answer; };
+  await withDom(dom, async () => {
+    await loadMissed(call);
+    const rows = () => dom.els['#avL'].children, btns = r => r.children[1].children;
+    assert.deepEqual(btns(rows()[0]).slice(0, 2).map(b => b.textContent), ['Hecho', 'Posponer 10 minutos']);
+    assert.equal(rows()[2].children.length, 1, 'uno del agente no lleva botones');
+    await btns(rows()[0])[0].listeners.click();
+    assert.match(rows()[0].textContent, /No he podido avisar/);
+    assert.equal(btns(rows()[0])[0].disabled, false, 'se puede repetir');
+    answer = { ok: 1 };
+    await btns(rows()[0])[1].listeners.click();
+    assert.deepEqual(calls.slice(1), [{ t: 'missed', op: 'done', notice: 'n1' }, { t: 'missed', op: 'snooze', notice: 'n1' }]);
+    assert.equal(rows().length, 2);
+    await discardMissed(call);
+    assert.deepEqual(calls.at(-1), { t: 'missed', op: 'seen', ids: ['n2'] });
   });
 });
 
