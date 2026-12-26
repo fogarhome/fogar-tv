@@ -1,5 +1,15 @@
 # Changelog
 
+## [1.2.0](https://github.com/fogarhome/fogar-tv/compare/v1.1.0...v1.2.0) (2026-12-26)
+
+### Features
+
+* la tele enseña los temporizadores del gateway y atiende sus avisos ([ae76cdd](https://github.com/fogarhome/fogar-tv/commit/ae76cdd0cc6a60ba8636ee4cebce493a5bc30a12))
+
+### Bug Fixes
+
+* hallazgos de la revisión de los avisos guardados ([d9ec912](https://github.com/fogarhome/fogar-tv/commit/d9ec912e3848e330584603a98f2d5c29ac70baa7))
+
 ## [1.1.0](https://github.com/fogarhome/fogar-tv/compare/v1.0.2...v1.1.0) (2026-12-26)
 
 ### Features
