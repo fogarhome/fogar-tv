@@ -1,5 +1,11 @@
 # Changelog
 
+## [1.1.0](https://github.com/fogarhome/fogar-tv/compare/v1.0.2...v1.1.0) (2026-12-26)
+
+### Features
+
+* la tele conserva su identidad al volver a emparejarla ([1ff23c3](https://github.com/fogarhome/fogar-tv/commit/1ff23c360ca91a5cda05a616b3a352647e77f2bd))
+
 ## [1.0.2](https://github.com/fogarhome/fogar-tv/compare/v1.0.1...v1.0.2) (2026-12-14)
 
 ### Bug Fixes
