@@ -424,3 +424,53 @@ test('el audio guardado en la cola tiene tope (~2 min) (I4)', async () => {
   assert.ok(written <= 24_000 * 2 * 120, `escrito ${written}`);
   assert.equal(written, 5 * MB, 'lo que cabía, entero');
 });
+
+// ───────── avisos guardados del gateway (say / close)
+const saved = (o = {}) => ({ id: 'n1', conversation: '', text: 'Temporizador terminado: pasta', timer: true, silent: false,
+  voice: async function* () { yield Buffer.alloc(480, 1); }, ...o });
+
+test('un temporizador guardado de noche y con vídeo: la tarjeta va antes que la voz, y suena', async () => {
+  const t = make({ ctx: { hour: 2, media: 1 } });
+  let painted = false;
+  t.n.say(saved({ voice: async function* () { painted = has(t, 'fogar'); yield Buffer.alloc(480, 1); } }));
+  await until(() => has(t, 'end'), 'speaker.end');
+  assert.equal(painted, true);
+  t.idle();
+  await until(() => has(t, 'done'), 'done');
+  assert.deepEqual(t.missed.items, []);
+});
+
+test('un recordatorio guardado de noche, y uno que no suena aquí: solo tarjeta, sin pedir la voz', async () => {
+  for (const o of [{ timer: false }, { silent: true }]) {
+    const t = make({ ctx: { hour: 2 } });
+    let asked = false;
+    await t.n.say(saved({ ...o, voice: async function* () { asked = true; yield Buffer.alloc(2); } }));
+    await until(() => has(t, 'done'), 'done');
+    assert.deepEqual([asked, has(t, 'start'), has(t, 'fogar')], [false, false, true]);
+  }
+});
+
+test('un aviso guardado con la tele apagada ni se ve ni se copia a «sin ver» (ya está en su lista)', async () => {
+  const t = make({ ctx: { known: true, power: 'off' } });
+  await t.n.say(saved());
+  assert.deepEqual([t.calls, t.missed.items], [[], []]);
+});
+
+test('atendido en otro aparato mientras suena: se corta y su tarjeta se va; con la tele ya de un turno propio, no se toca nada', async () => {
+  for (const busy of [false, true]) {
+    const t = make();
+    t.n.say(saved({ voice: async function* () { yield Buffer.alloc(480, 1); await new Promise(() => {}); } }));
+    await until(() => has(t, 'write'), 'que suene');
+    t.state.busy = busy;
+    t.n.close('n1');
+    assert.deepEqual([has(t, 'stop'), has(t, 'done')], [!busy, !busy]);
+  }
+});
+
+test('un temporizador que esperó a que acabara una conversación larga sigue sonando', async () => {
+  const t = make({ busy: true, maxWaitMs: 10 });
+  t.n.say(saved());
+  await tick();
+  t.state.now += 60_000; t.state.busy = false;
+  await until(() => has(t, 'end'), 'speaker.end');
+});

@@ -31,7 +31,8 @@ const MAX_BUFFER = 24_000 * 2 * 120;    // bytes de audio guardados como mucho m
 /** Un aviso abierto. `voice`: null (aún no suena o ya no), 'opening' (bajando la música), 'on', 'ending' (tras end).
  * @typedef {{ id: string, conversation: string, action: Action, media: number, text: string, pcm: Buffer[], bytes: number,
  *   at: number, ended: boolean, painted: boolean, voice: null | 'opening' | 'on' | 'ending', ducked: boolean,
- *   samples: number, first: number, idleT: any, endT: any, yielded: boolean, peer: boolean, queued: boolean }} Item */
+ *   samples: number, first: number, idleT: any, endT: any, yielded: boolean, peer: boolean, queued: boolean, saved: boolean, timer: boolean }} Item
+ * `peer`: solo tarjeta y nunca a «sin ver»; `saved`: aviso guardado del gateway (say), que ya lleva su propia lista; `timer`: habla siempre */
 
 /**
  * @param {{
@@ -168,9 +169,9 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     else if (it.voice === 'on') yieldView(it, 'voz cortada');   // un turno propio cogió el altavoz (silence → stop)
   }
 
-  /** Qué dice la política ahora (null si no se puede leer el estado de la tele). @returns {{ action: Action, media: number } | null} */
-  function decide() {
-    try { const s = policyCtx(); return { action: noticePolicy({ ...s, night }), media: s.media }; }
+  /** Qué dice la política ahora (null si no se puede leer el estado de la tele). @param {boolean} timer @returns {{ action: Action, media: number } | null} */
+  function decide(timer) {
+    try { const s = policyCtx(); return { action: noticePolicy({ ...s, night, timer }), media: s.media }; }
     catch (e) { log.warn('avisos: no se pudo leer el estado de la tele', e); return null; }
   }
 
@@ -178,13 +179,13 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
   function toMissed(it) {
     drop(it);
     const text = it.text.trim();
-    if (text) { missed.add({ text, conversation: it.conversation }); log.info(`avisos: ${it.id} a «sin ver»`); }
+    if (text && !it.saved) { missed.add({ text, conversation: it.conversation }); log.info(`avisos: ${it.id} a «sin ver»`); }
   }
 
   /** El aviso que esperó en la cola, justo antes de salir: se vuelve a decidir con la tele de ahora. Devuelve false si ya
    *  no sale (va a «sin ver», o es de otro aparato y Fogar TV ya no está delante). @param {Item} it */
   function redecide(it) {
-    const d = decide();
+    const d = decide(it.timer);
     if (!d) return true;                                 // sin foto nueva: lo decidido al llegar
     let action = d.action;
     if (it.peer && action !== 'miss') action = 'card';
@@ -207,7 +208,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     clearTimeout(pollT); pollT = null;
     while (!stopped && !active && queue.length) {
       const it = queue[0];
-      if (voiceful(it) && now() - it.at >= maxWaitMs) {  // demasiado tarde para hablar: solo tarjeta
+      if (voiceful(it) && !it.timer && now() - it.at >= maxWaitMs) {  // demasiado tarde para hablar: solo tarjeta
         it.action = 'card'; it.pcm = []; it.bytes = 0;
         log.info(`avisos: ${it.id} esperó demasiado, sale sin voz`);
       }
@@ -246,25 +247,61 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     const conv = link.conversation();
     const peer = !push && !!by && by.self === false && !!conv && ev.conversation === conv;
     if (!push && !peer) return;
+    admit({ id, conversation: typeof ev.conversation === 'string' ? ev.conversation : '', peer });
+  }
+
+  /** Un aviso nuevo: se decide qué hacer con él y entra en la cola.
+   *  @param {{ id: string, conversation: string, peer: boolean, saved?: boolean, timer?: boolean }} o @returns {Item | null} */
+  function admit({ id, conversation, peer, saved = false, timer = false }) {
     remember(id);
-    const d = decide();
+    const d = decide(timer);
     /** @type {Action} */ let action = d ? d.action : 'miss';
     const media = d ? d.media : 0;
     if (peer) {                                          // otro aparato: solo texto y solo si Fogar TV está delante
-      if (action === 'miss') return;
+      if (action === 'miss') return null;
       action = 'card';
     }
     /** @type {Item} */
-    const it = { id, conversation: typeof ev.conversation === 'string' ? ev.conversation : '', action, media, text: '', pcm: [], bytes: 0,
+    const it = { id, conversation, action, media, text: '', pcm: [], bytes: 0,
       at: now(), ended: false, painted: false, voice: null, ducked: false, samples: 0, first: 0, idleT: null, endT: null, yielded: false,
-      peer, queued: false };
+      peer, queued: false, saved, timer };
     items.set(id, it);
     touch(it);
-    log.info(`avisos: ${peer ? 'turno de otro aparato' : 'aviso'} ${id} → ${action}`);
+    log.info(`avisos: ${saved ? 'aviso guardado' : peer ? 'turno de otro aparato' : 'aviso'} ${id} → ${action}`);
     if (action !== 'miss') {
       queue.push(it); pump();
       if (queue.includes(it)) it.queued = true;          // espera: al salir se vuelve a decidir (si no, ya se decidió ahora)
     }
+    return it;
+  }
+
+  /** Quita un aviso sin dejar nada a medias: lo que suene se corta y su tarjeta se va. @param {Item} it */
+  function remove(it) {
+    drop(it);
+    it.ended = true;
+    queue = queue.filter(x => x !== it);
+    if (active !== it) return;
+    if (isBusy()) it.yielded = true;                     // la tele ya es de un turno propio: ni su vista ni su voz se tocan
+    if (it.yielded) { it.voice = null; duckUp(it); } else abort(it);
+    if (it.painted && !it.yielded) v('done');
+    active = null;
+    pump();
+  }
+
+  /** Un aviso guardado del gateway: la misma cola y las mismas reglas. La voz se pide con la tarjeta ya puesta (o en la cola).
+   *  @param {{ id: string, conversation: string, text: string, timer: boolean, silent: boolean, voice: () => AsyncIterable<Buffer> }} n */
+  async function say({ id, conversation, text, timer, silent, voice }) {
+    const turnId = 'n:' + id;
+    if (stopped || seen.includes(turnId)) return;
+    const it = admit({ id: turnId, conversation, peer: silent, saved: true, timer: timer && !silent });
+    if (!it) return;
+    onEvent({ type: 'token', turnId, text });
+    if (voiceful(it)) {
+      try {
+        for await (const pcm of voice()) { if (it.ended || stopped) break; onEvent({ type: 'audio', turnId, pcm }); }
+      } catch (e) { log.warn('avisos: voz con error', e); }
+    }
+    onEvent({ type: 'turn_end', turnId });
   }
 
   /** @param {any} ev */
@@ -293,15 +330,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
       case 'turn_end': return onEnd(it);
       case 'turn_error':
         log.warn(`avisos: ${it.id} con error`);
-        drop(it);
-        it.ended = true;
-        queue = queue.filter(x => x !== it);
-        if (active === it) {
-          abort(it);
-          if (it.painted) v('done');
-          active = null;
-          pump();
-        }
+        remove(it);
         return;
       default: return;
     }
@@ -311,6 +340,9 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
   const offIdle = typeof speaker.onIdle === 'function' ? speaker.onIdle(onSpeakerIdle) : null;
 
   return {
+    say,
+    /** Alguien atendió ese aviso guardado: aquí se calla y se quita. @param {string} id */
+    close(id) { const it = items.get('n:' + id); if (it) remove(it); },
     /** Deja de escuchar; lo que sonara se corta y la música vuelve. */
     stop() {
       if (stopped) return;

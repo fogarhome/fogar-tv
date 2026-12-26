@@ -65,12 +65,16 @@ test('emite ready y un push completo (turn_start, token, audio, turn_end) ya nor
     res.write(sse('audio', { turn_id: 't1', conversation: 'c1', data: pcm.toString('base64') }));
     res.write(sse('turn_end', { turn_id: 't1', conversation: 'c1', reason: 'done' }, 5));
     res.write(sse('error', { code: 'TURN_ERROR', message: 'fallo', turn_id: 't3' }, 6));
+    res.write(sse('notice', { notice: null }));           // mal formado: se descarta
+    res.write(sse('automations_changed', {}, 7));
+    res.write(sse('notice', { notice: { id: 'n1', kind: 'timer' } }, 8));
+    res.write(sse('notice_seen', { id: 'n1' }, 9));
   });
   const { c, got } = mk(f);
   c.start();
-  await until(() => got.length >= 7);
+  await until(() => got.length >= 10);
   c.stop(); await f.stop();
-  assert.deepEqual(got.slice(0, 2), [{ type: 'ready', conversation: 'c1' }, { type: 'turn_start', turnId: 't1', conversation: 'c1', origin: 'push', by: null }]);
+  assert.deepEqual(got.slice(0, 2), [{ type: 'ready', conversation: 'c1', fresh: true }, { type: 'turn_start', turnId: 't1', conversation: 'c1', origin: 'push', by: null }]);
   assert.deepEqual(got[2], { type: 'turn_start', turnId: 't2', conversation: 'c1', origin: 'user', by: { deviceId: 'd9', name: 'Móvil', self: false } });
   assert.deepEqual(got[3], { type: 'token', turnId: 't1', conversation: 'c1', text: 'Hola ñ' });
   assert.equal(got[4].type, 'audio');
@@ -79,6 +83,7 @@ test('emite ready y un push completo (turn_start, token, audio, turn_end) ya nor
   assert.equal(got[4].turnId, 't1');
   assert.deepEqual(got[5], { type: 'turn_end', turnId: 't1', conversation: 'c1', reason: 'done' });
   assert.deepEqual(got[6], { type: 'turn_error', turnId: 't3', message: 'fallo' });
+  assert.deepEqual(got.slice(7), [{ type: 'automations_changed' }, { type: 'notice', notice: { id: 'n1', kind: 'timer' } }, { type: 'notice_seen', id: 'n1' }]);
 });
 
 test('al terminar el stream reabre con Last-Event-ID', async () => {

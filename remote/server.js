@@ -43,6 +43,7 @@ const createIdle = require('./src/features/idle');
 const createUsage = require('./src/features/usage');
 const createMissed = require('./src/features/missed');
 const createNotices = require('./src/features/notices');
+const createSaved = require('./src/features/saved');
 const createNetflix = require('./src/features/netflix');
 const { createWatch, intentOf } = require('./src/features/netflix-watch');
 const createYoutube = require('./src/features/youtube');
@@ -75,7 +76,8 @@ let cdp = null;
 const cdpUp = () => !!(cdp && cdp.ready && cdp.session);   // Chrome (la pantalla) conectado: el estado y los avisos
 // los avisos sin ver se crean más abajo (después del reposo, que ya los consulta al arrancar): hasta entonces, ninguno
 /** @type {ReturnType<typeof createMissed> | null} */ let missed = null;
-const unseen = () => !!missed && missed.count() > 0;      // el estado de la tele y el icono del reposo (solo el booleano)
+/** @type {ReturnType<typeof createSaved> | null} */ let saved = null;   // los guardados del gateway, igual
+const unseen = () => (!!missed && missed.count() > 0) || (!!saved && saved.count() > 0);      // el estado de la tele y el icono del reposo (solo el booleano)
 const tv = createTvState({ cdpUp, clients: ws.clients, ambient: () => idle.ambient(),
   gateway: () => gw.status(), unseen });
 const { state, publicState, broadcast } = tv;
@@ -227,7 +229,8 @@ const gwTools = createGatewayTools({ log, normUrl: control.normUrl, self: [SELF,
     events: async since => ({ last: stage.lastEvent(), events: stage.events.filter(e => e.n > since), stage: stage.stage.kind, data: stage.stage.data }) },
   profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
 const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR, 'gateway.json')),
-  envUrl: CFG.GATEWAY_URL, envKey: CFG.GATEWAY_KEY, agent: CFG.AGENT, log, onChange: () => broadcast(), tools: gwTools });
+  envUrl: CFG.GATEWAY_URL, envKey: CFG.GATEWAY_KEY, agent: CFG.AGENT, log, tools: gwTools,
+  onChange: s => { if (saved && ['checking', 'unpaired', 'revoked', 'incompatible'].includes(s.status)) saved.clear(); broadcast(); } });
 gwKey = gw.key;
 const gateway = createGatewayFeature({ link: gw, name: CFG.NAME, agent: CFG.AGENT, port: CFG.GATEWAY_PORT, log });
 gw.check();
@@ -236,7 +239,7 @@ gw.check();
 // segunda instancia que no puede escuchar no crea un cliente en el gateway
 const autoPair = createAutoPair({ link: gw, pairLocal: gateway.pairLocal, log, port: CFG.GATEWAY_PORT, name: CFG.NAME });
 // avisos que la tele no pudo enseñar (los apunta la tarea del aviso; el mando los lista con la orden `missed`)
-missed = createMissed({ store: createJsonStore(CFG.FILES.missed, { fallback: [] }), log,
+missed = createMissed({ store: createJsonStore(CFG.FILES.missed, { fallback: [] }), log, saved: () => saved,
   onChange: () => { broadcast(); idle.refresh(); } });   // el mando y el icono del reposo (solo el booleano)
 const speaker = createSpeaker({ runtimeDir: CFG.XDG_RUNTIME_DIR, cmd: CFG.SPEAKER_CMD, log });
 // baja solo el stream de Spotify mientras habla un aviso (duck.down() antes de la voz, duck.up() al acabar o cortarse)
@@ -284,6 +287,8 @@ const notices = createNotices({ link: gw, night: CFG.NOTICE_NIGHT, view: talkVie
     return { known: !!CFG.ADB, power: state.tv ? state.tv.power : null, src: state.tv ? state.tv.src : null, media: state.media,
       music: !!(n && n.playing && n.device && n.device.name === CFG.SP_DEVICE), hour: noticeHour(), screen: cdpUp() };
   } });
+// temporizadores y avisos guardados del gateway: la isla y el reposo mientras corren; al acabar, la misma cola de avisos
+saved = createSaved({ link: gw, idle, notices, log, onChange: () => { broadcast(); idle.refresh(); } });
 
 // ───────────────────────── órdenes: cada una con su permiso al lado, en su capacidad
 const commands = createCommands({ permsOf: acc.permsOf, onUse: () => idle.touch(), log });

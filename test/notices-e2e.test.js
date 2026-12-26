@@ -81,3 +81,32 @@ test('aviso con la tele sin lectura (TV_ADB): el estado público lleva unseen y 
     assert.ok(!s.logs().includes('paquete'), 'el registro no lleva el texto');
   } finally { c.close(); }
 });
+
+test('aviso guardado: sin ver, sin su texto en el estado ni en el registro, y «Hecho» llega al gateway', async () => {
+  const c = await s.ws(s.token);
+  try {
+    await c.rpc({ t: 'missed', op: 'seen' });
+    const n = { id: 'n1', automation_id: 'a1', kind: 'timer', text: 'lentejas', due_at: new Date().toISOString(), late: false, ring: true, ring_until: null, owner: 'home', conversation: null };
+    gw.notices.push(n);
+    gw.pushEvent({ type: 'notice', notice: n }, 20);
+    await until(async () => (await state()).unseen === true, 'unseen');
+    const r = await c.rpc({ t: 'missed', op: 'list' });
+    assert.deepEqual(r.items.map(x => [x.id, x.text]), [['n1', 'Temporizador terminado: lentejas']]);
+    assert.ok(!JSON.stringify(await state()).includes('lentejas'));
+    assert.equal((await c.rpc({ t: 'missed', op: 'done', notice: 'n1' })).ok, 1);
+    assert.deepEqual(gw.noticeCalls.map(x => [x.id, x.what]), [['n1', 'seen']], 'ni se pidió la voz ni se dio por visto antes');
+    assert.equal((await state()).unseen, false);
+    assert.ok(!s.logs().includes('lentejas'));
+  } finally { c.close(); }
+});
+
+test('olvidar el gateway desde el mando quita sus avisos sin ver', async () => {
+  const c = await s.ws(s.token);
+  try {
+    const n = { id: 'n9', automation_id: null, kind: 'reminder', text: 'x', due_at: new Date().toISOString(), late: false, ring: true, ring_until: null, owner: 'home', conversation: null };
+    gw.pushEvent({ type: 'notice', notice: n }, 30);
+    await until(async () => (await state()).unseen === true, 'unseen');
+    await c.rpc({ t: 'gateway', op: 'forget' });
+    await until(async () => (await state()).unseen === false, 'que se quite');
+  } finally { c.close(); }
+});

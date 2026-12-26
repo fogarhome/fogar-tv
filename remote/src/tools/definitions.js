@@ -209,11 +209,12 @@ function defineTools(z) {
       name: 'tv_activity',
       description: 'Live Activity on the TV: a small black pill at the top centre, above whatever is showing (idle screen, web, fullscreen video), updated in real time — like Apple Live Activities. ' +
         'It expands briefly when created or updated (unless quiet), then stays compact. op=set creates/updates (same id = update), op=end removes, clear removes all, list shows them. ' +
-        'Use seconds for a countdown timer (expands and pulses when it ends), elapsed for a running stopwatch, progress 0-1 for a progress ring, value for short text on the right (e.g. "2-1", "12 min"). ' +
-        'Keep title short (2-4 words). Use ttl to auto-remove. Prefer this over toasts for things that last (timers, deliveries, a task in progress, a match score).',
+        'For a timer or reminder somebody asks for, use reminder_set instead: Fogar keeps it, it shows here by itself and it rings. ' +
+        'Use seconds for a countdown that only decorates (expands and pulses when it ends), elapsed for a running stopwatch, progress 0-1 for a progress ring, value for short text on the right (e.g. "2-1", "12 min"). ' +
+        'Keep title short (2-4 words). Use ttl to auto-remove. Prefer this over toasts for things that last (deliveries, a task in progress, a match score).',
       shape: {
         op: z.enum(['set', 'end', 'clear', 'list']).optional(),
-        id: z.string().max(40).optional().describe('Stable id to update/end it later, e.g. "pasta-timer"'),
+        id: z.string().max(40).optional().describe('Stable id to update/end it later, e.g. "parcel"'),
         title: z.string().max(80).optional(), subtitle: z.string().max(140).optional(),
         icon: z.string().max(8).optional().describe('One emoji'), accent: z.string().max(9).optional().describe('Hex colour, e.g. #ff9f0a'),
         seconds: z.number().optional().describe('Countdown length in seconds'), elapsed: z.number().optional().describe('Stopwatch: seconds already elapsed'),

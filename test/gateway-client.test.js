@@ -7,7 +7,7 @@ const path = require('node:path');
 const { WebSocketServer } = require(path.join(__dirname, '..', 'remote', 'node_modules', 'ws'));
 const { createGatewayClient } = require(path.join(__dirname, '..', 'remote', 'src', 'gateway', 'client'));
 
-const HANDSHAKE = { token: 'k', protocol: 5, input_mode: 'audio', output_mode: ['audio', 'text', 'status'], capabilities: ['screen', 'speaker'], agent: 'salon' };
+const HANDSHAKE = { token: 'k', protocol: 5, input_mode: 'audio', output_mode: ['audio', 'text', 'status'], capabilities: ['screen', 'speaker', 'notices'], agent: 'salon' };
 const nolog = { info() {}, warn() {}, error() {}, debug() {} };
 
 /** Gateway falso: guarda lo que recibe y deja que cada prueba decida qué contesta. @param {(ws: any, n: number) => void} [onConn] */

@@ -14,7 +14,9 @@
 const { WebSocket } = require('ws');
 
 const AUDIO_MAGIC = 0xA1;
-const CAPABILITIES = ['screen', 'speaker'];  // lo que es la tele (4.0); el micrófono es el del mando
+// lo que es la tele (4.0); el micrófono es el del mando. `notices`: los avisos guardados los dice ella (features/saved.js), no el
+// gateway por este WebSocket, que los daría por vistos sin que nadie los viera
+const CAPABILITIES = ['screen', 'speaker', 'notices'];
 const PROTOCOL = 5;
 const PROTOCOL_UNSUPPORTED = 4003, BAD_KEY = 4010, KEY_REVOKED = 4200, AGENT_NOT_PERMITTED = 4020, PERMISSION_LOST = 4011;
 /** 4000–4899: el gateway no deja y reintentar igual daría lo mismo (4900–4999 son pasajeros). @param {number} c */
