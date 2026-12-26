@@ -99,3 +99,14 @@ test('aviso guardado: sin ver, sin su texto en el estado ni en el registro, y «
     assert.ok(!s.logs().includes('lentejas'));
   } finally { c.close(); }
 });
+
+test('olvidar el gateway desde el mando quita sus avisos sin ver', async () => {
+  const c = await s.ws(s.token);
+  try {
+    const n = { id: 'n9', automation_id: null, kind: 'reminder', text: 'x', due_at: new Date().toISOString(), late: false, ring: true, ring_until: null, owner: 'home', conversation: null };
+    gw.pushEvent({ type: 'notice', notice: n }, 30);
+    await until(async () => (await state()).unseen === true, 'unseen');
+    await c.rpc({ t: 'gateway', op: 'forget' });
+    await until(async () => (await state()).unseen === false, 'que se quite');
+  } finally { c.close(); }
+});

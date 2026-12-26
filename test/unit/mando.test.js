@@ -427,7 +427,7 @@ test('mando: agent.js pasa los `form` y `hidden` de talk al control de formato y
 function fakeMissedDom() {
   const node = (tag = 'div') => ({ tag, hidden: false, attrs: {}, children: [], className: '', _t: '', listeners: {},
     set textContent(v) { this._t = String(v); this.children = []; }, get textContent() { return this._t + this.children.map(c => c.textContent).join(''); },
-    setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, append(...c) { for (const x of c) x.parent = this; this.children.push(...c); }, remove() { this.parent.children = this.parent.children.filter(x => x !== this); },
+    focus() {}, setAttribute(k, v) { this.attrs[k] = String(v); }, removeAttribute(k) { delete this.attrs[k]; }, append(...c) { for (const x of c) x.parent = this; this.children.push(...c); }, remove() { this.parent.children = this.parent.children.filter(x => x !== this); },
     addEventListener(ev, fn) { this.listeners[ev] = fn; } });
   const els = { '#avI': node('button'), '#avL': node(), '#avSeen': node('button') };
   els['#avI'].hidden = true;

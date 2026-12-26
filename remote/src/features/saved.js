@@ -11,11 +11,17 @@ const RETRY_MS = 30_000;
 const GONE_MS = 15_000;                  // a cero y ya fuera de la lista: lo que se espera a su aviso antes de quitarlo
 const DONE_MS = 90_000;                  // lo que queda a la vista un temporizador acabado
 const SPEECH_MS = 60_000;
+const FIRST_MS = 10_000;                 // sin empezar la voz en esto, los dos tonos: un temporizador no se queda mudo
 const SNOOZE_S = 600;
 const FRESH_MS = 10 * 60_000;            // leído de la lista (la tele arranca o vuelve): más viejo que esto ya no se dice
 
 /** @typedef {{ id: string, automation_id?: string | null, kind: string, text: string | null, due_at: string, late: boolean, ring: boolean, conversation: string | null }} Notice */
 /** @typedef {{ id: string, title: string, endsAt: number, duration: number, updated: number, done: boolean }} Timer */
+
+/** Lo que sirve de una lista del gateway: con id y con fecha. @param {any} l @param {string} date @returns {any[]} */
+const valid = (l, date) => (Array.isArray(l) ? l : []).filter(x => x && typeof x.id === 'string' && Date.parse(x[date]) > 0);
+/** El cuerpo; el error de JSON.parse cita el texto, así que no se deja pasar. @param {Response} r */
+const parse = r => r.json().catch(() => { throw new Error('respuesta no válida'); });
 
 /** Dos tonos (PCM16, 24 kHz, mono) para cuando no hay voz. */
 function chime() {
@@ -42,6 +48,7 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
   /** @type {Set<string>} */ const told = new Set();           // de los pendientes, los que ya se dijeron o enseñaron
   /** @type {any} */ let retry = null;
   let reading = false, stale = false;
+  let off = 0;                                                // reloj del gateway − reloj de la tele
 
   const paint = () => idle.setTimers([...timers.values()].sort((a, b) => a.endsAt - b.endsAt));
   const say = (/** @type {Notice} */ n) => (n.kind === 'timer' ? (n.text ? `Temporizador terminado: ${n.text}` : 'Ha terminado el temporizador')
@@ -61,7 +68,8 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
   async function* voice(id) {
     let any = false;
     try {
-      const r = await link.request(`/notices/${encodeURIComponent(id)}/speech`, { method: 'POST', timeoutMs: SPEECH_MS });
+      const r = await Promise.race([link.request(`/notices/${encodeURIComponent(id)}/speech`, { method: 'POST', timeoutMs: SPEECH_MS }),
+        new Promise((_, no) => { setTimeout(() => no(new Error('no empieza')), FIRST_MS); })]);
       if (!r.ok || !r.body) throw new Error(`HTTP ${r.status}`);
       for await (const c of /** @type {any} */ (r.body)) { any = true; yield Buffer.from(c); }
     } catch (e) { log.warn('avisos guardados: sin voz', e instanceof Error ? e.message : ''); }
@@ -79,18 +87,23 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
     }
     if (told.has(n.id)) return;
     told.add(n.id);
-    if (!live && !(n.ring && now() - Date.parse(n.due_at) < FRESH_MS)) return;   // solo en la lista: `ring` de un recordatorio no caduca
+    if (!live && !(n.ring && now() + off - Date.parse(n.due_at) < FRESH_MS)) return;   // solo en la lista: `ring` de un recordatorio no caduca
     notices.say({ id: n.id, conversation: n.conversation || '', text: say(n), timer: n.kind === 'timer', silent: !n.ring, voice: () => voice(n.id) });
   }
 
   /** @param {string} id */
-  function closed(id) { told.delete(id); notices.close(id); return pending.delete(id); }
+  function closed(id) {
+    const t = timers.get(pending.get(id)?.automation_id || '');
+    if (t && t.done) { stay(t.id); timers.delete(t.id); paint(); }   // atendido: «¡Tiempo!» ya no pinta nada
+    told.delete(id); notices.close(id);
+    return pending.delete(id);
+  }
 
   /** @param {any} list @param {any} unseen */
   function apply(list, unseen) {
-    const off = Date.parse(list.now) - now();
+    off = (Date.parse(list.now) || now()) - now();
     /** @type {Map<string, Timer>} */ const next = new Map();
-    for (const a of list.automations) {
+    for (const a of valid(list.automations, 'next_at')) {
       if (a.kind !== 'timer') continue;
       const was = timers.get(a.id), end = Date.parse(a.next_at) - off;
       // `now` va en segundos enteros: sin esto cada lectura movería la cuenta hasta un segundo
@@ -106,9 +119,10 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
     }
     timers = next;
     paint();
-    const ids = new Set(unseen.notices.map((/** @type {Notice} */ n) => n.id));
+    const seen = valid(unseen.notices, 'due_at');
+    const ids = new Set(seen.map((/** @type {Notice} */ n) => n.id));
     for (const id of [...pending.keys()]) if (!ids.has(id)) closed(id);
-    for (const n of unseen.notices) present(n, false);
+    for (const n of seen) present(n, false);
     onChange();
   }
 
@@ -118,7 +132,7 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
     if (r.status === 404 || (r.ok && !/json/.test(r.headers.get('content-type') || ''))) return null;   // gateway anterior: no los tiene
     if (r.status === 401 || r.status === 403) return null;    // la clave no vale o no tiene permiso: repetirlo no lo arregla
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
-    return r.json();
+    return parse(r);
   }
 
   async function refresh() {
@@ -132,7 +146,7 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
         const [list, unseen] = await Promise.all([get('/automations'), get('/notices')]);
         if (!link.key()) break;
         if (stale || key !== link.key()) continue;
-        if (list && unseen) apply(list, unseen);
+        if (list && unseen) apply(list, unseen); else clear();   // este gateway no los da: lo del anterior no vale
         break;
       }
     } catch (e) {
@@ -143,7 +157,7 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
     } finally { reading = false; }
   }
 
-  /** Sin gateway (olvidado o clave rechazada): lo suyo deja de valer. */
+  /** Sin gateway, o es otro: lo suyo deja de valer. */
   function clear() {
     clearTimeout(retry);
     stale = true;
@@ -155,9 +169,10 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
   }
 
   link.onEvents(ev => {
-    if (reading) stale = true;
+    if (reading && (ev.type === 'notice' || ev.type === 'notice_seen')) stale = true;
     if ((ev.type === 'ready' && ev.fresh) || ev.type === 'resync' || ev.type === 'automations_changed') refresh();
-    else if (ev.type === 'notice') { present(ev.notice, true); onChange(); }
+    else if (ev.type === 'refused') clear();
+    else if (ev.type === 'notice') { for (const n of valid([ev.notice], 'due_at')) present(n, true); onChange(); }
     else if (ev.type === 'notice_seen') { if (closed(ev.id)) onChange(); }
   });
 
@@ -165,7 +180,7 @@ module.exports = function createSaved({ link, idle, notices, onChange = () => {}
   async function attend(id, what, body) {
     try {
       const r = await link.request(`/notices/${encodeURIComponent(id)}/${what}`, { method: 'POST', body });
-      if (!r.ok && r.status !== 404 && !(r.status === 409 && (await r.json()).detail === 'notice_seen')) throw new Error(`HTTP ${r.status}`);
+      if (!r.ok && r.status !== 404 && !(r.status === 409 && (await parse(r)).detail === 'notice_seen')) throw new Error(`HTTP ${r.status}`);
     } catch (e) {
       log.warn(`avisos guardados: ${what} falló`, e instanceof Error ? e.message : '');
       return false;

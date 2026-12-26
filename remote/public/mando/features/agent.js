@@ -247,18 +247,20 @@ export async function loadMissed(call = rpc) {
     const row = el('div', 'spIt avIt'), tx = el('div', 'tx');
     tx.append(el('div', 'avT', String(it.text || '')), el('div', 'b', agoLabel(Number(it.at) || Date.now(), Date.now())));
     row.append(tx);
-    if (it.id) { shown.push(it.id); row.append(savedActions(it.id, row, call)); }
+    if (it.id) { shown.push(it.id); row.append(savedActions(it.id, row, tx, call)); }
     box.append(row);
   }
   $('#avSeen').hidden = false;
 }
 /** Los dos botones de un aviso guardado. Si sale bien, se va su fila; si no, se dice en ella y se puede repetir.
- *  @param {string} id @param {HTMLElement} row @param {typeof rpc} call */
-function savedActions(id, row, call) {
+ *  @param {string} id @param {HTMLElement} row @param {HTMLElement} tx @param {typeof rpc} call */
+function savedActions(id, row, tx, call) {
+  tx.id = 'av-' + id;
   const box = el('div', 'avA'), err = el('div', 'b avE');
   const btns = [['done', 'Hecho'], ['snooze', 'Posponer 10 minutos']].map(([op, label]) => {
     const b = /** @type {HTMLButtonElement} */ (el('button', 'bt', label));
     b.type = 'button';
+    b.setAttribute('aria-describedby', tx.id);           // todos se llaman igual: de qué aviso es cada uno
     b.addEventListener('click', async () => {
       buzz(8);
       for (const x of btns) x.disabled = true;
@@ -269,9 +271,11 @@ function savedActions(id, row, call) {
         row.remove();
         shown = shown.filter(x => x !== id);
         if (!$('#avL').children.length) emptyList(NONE);
+        ($('#avL .avA .bt') || $('#avL')).focus();        // la fila se ha ido con el foco
         return;
       }
       for (const x of btns) x.disabled = false;
+      b.focus();
       err.textContent = (r && r.error) || 'No he podido avisar a Fogar. Prueba otra vez.';
     });
     return b;

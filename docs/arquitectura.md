@@ -93,7 +93,7 @@ remote/
                           (`KINDS`); `layoutOf` (el `layout` de tv_open / tv_open_app) y `opensPage` (la herramienta pone otra página)
   src/gateway/
     client.js             cliente WS del Fogar Gateway (`/ws/stream`, la voz): ensure, send, audio, end, cancel y eventos (partial, final, token, tool, audio, turn_end, down)
-                          protocolo 5: handshake con `protocol: 5`, `token` y `capabilities: ['screen','speaker']`; cierres por código, nunca por el texto:
+                          protocolo 5: handshake con `protocol: 5`, `token` y `capabilities: ['screen','speaker','notices']`; cierres por código, nunca por el texto:
                           4003 → `incompatible` (no se reintenta); 4010 (handshake) o 4200 (sesión abierta) → `rejected` (link: `revoked` y borra la clave guardada);
                           4011 o cualquier otro 4000–4899 en el handshake, o 4020 con la sesión abierta → `refused`; 1000, 1011, 1012, 49xx… → `down`
     events.js, sse.js     cliente de `/events` (SSE por `fetch` con `Authorization: Bearer <token>`, `?audio=1`): reanuda con `Last-Event-ID`, `resync`, espera creciente

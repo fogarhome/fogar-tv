@@ -230,7 +230,7 @@ const gwTools = createGatewayTools({ log, normUrl: control.normUrl, self: [SELF,
   profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
 const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR, 'gateway.json')),
   envUrl: CFG.GATEWAY_URL, envKey: CFG.GATEWAY_KEY, agent: CFG.AGENT, log, tools: gwTools,
-  onChange: s => { if (saved && (s.status === 'unpaired' || s.status === 'revoked')) saved.clear(); broadcast(); } });
+  onChange: s => { if (saved && ['checking', 'unpaired', 'revoked', 'incompatible'].includes(s.status)) saved.clear(); broadcast(); } });
 gwKey = gw.key;
 const gateway = createGatewayFeature({ link: gw, name: CFG.NAME, agent: CFG.AGENT, port: CFG.GATEWAY_PORT, log });
 gw.check();

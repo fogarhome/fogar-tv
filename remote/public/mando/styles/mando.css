@@ -442,6 +442,7 @@ a.bt{text-decoration:none}
 @keyframes avBreath{0%,100%{opacity:.35}50%{opacity:1}}
 @media (prefers-reduced-motion:reduce){.avI .avD{animation:none;opacity:.9}}
 .avL{display:grid;gap:4px;margin-bottom:12px}
+.avL:focus{outline:none}
 .avIt{grid-template-columns:1fr;cursor:default}
 .avT{font-size:16px;line-height:1.35;overflow-wrap:anywhere;white-space:pre-wrap}
 .avA{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 8px}

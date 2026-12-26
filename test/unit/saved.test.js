@@ -157,3 +157,60 @@ test('olvidar el gateway lo quita todo; el texto nunca va al registro', async t 
   assert.deepEqual([m.timers(), m.saved.count()], [[], 0]);
   assert.ok(m.logs.length && !m.logs.join().includes('secreto'));
 });
+
+test('atendido, «¡Tiempo!» se va; el aviso para el reloj de los 15 s', async t => {
+  const m = make(t, { automations: [timer('a1', 10)] });
+  await m.emit(ready);
+  m.set(10); m.g.automations = [];
+  await m.emit({ type: 'automations_changed' });
+  await m.emit({ type: 'notice', notice: notice('n1') });
+  t.mock.timers.tick(20_000);
+  assert.equal(m.timers()[0].done, true);
+  await m.saved.seen('n1');
+  assert.deepEqual(m.timers(), []);
+});
+
+test('los tokens de un turno no repiten la lectura', async t => {
+  let release = () => {};
+  const m = make(t, { route: p => (p === '/notices' ? new Promise(r => { release = () => r(json({ now: iso(0), notices: [] })); }) : null) });
+  await m.emit(ready);
+  await m.emit({ type: 'token', turnId: 't', text: 'x' });
+  release(); await tick();
+  assert.equal(m.g.reads, 1);
+});
+
+test('otro gateway que no los da, o sin permiso: lo del anterior se quita', async t => {
+  for (const change of [async m => { m.g.key = 'k2'; m.g.route = () => json({}, 404); await m.emit(ready); }, m => m.emit({ type: 'refused' })]) {
+    const m = make(t, { automations: [timer('a1', 300)], notices: [notice('n1')] });
+    await m.emit(ready);
+    await change(m);
+    assert.deepEqual([m.timers(), m.saved.count()], [[], 0]);
+    t.mock.timers.reset();
+  }
+});
+
+test('la voz que no empieza en 10 s se cambia por los dos tonos', async t => {
+  const m = make(t);
+  await m.emit({ type: 'notice', notice: notice('n1') });
+  m.g.route = () => new Promise(() => {});
+  const first = m.said[0].voice().next();
+  await tick(); t.mock.timers.tick(10_000);
+  assert.equal((await first).value.length, 28_800);
+});
+
+test('una entrada mala no estropea las demás, y un JSON roto no lleva su texto al registro', async t => {
+  const m = make(t, { automations: [null, { id: 'x', kind: 'timer', next_at: 'ayer' }, timer('a1', 300)], notices: [{}, notice('n1')] });
+  await m.emit(ready);
+  await m.emit({ type: 'notice', notice: { id: 'roto' } });
+  assert.deepEqual([m.timers().map(x => x.id), m.saved.count()], [['a1'], 1]);
+  m.g.route = () => new Response('{"text":secreto', { headers: { 'content-type': 'application/json' } });
+  await m.emit({ type: 'resync' });
+  assert.ok(m.logs.length && !m.logs.join().includes('secreto'));
+});
+
+test('lo viejo que es un aviso se mide con el reloj del gateway, y el que llega tarde lo dice', async t => {
+  const m = make(t, { notices: [notice('n1'), notice('n2', { kind: 'reminder', text: 'llamar', late: true })] });
+  m.set(12 * 60);                                         // la tele va 12 minutos por delante
+  await m.emit(ready);
+  assert.deepEqual(m.said.map(x => x.text), ['Temporizador terminado: pasta', 'Llega tarde: llamar']);
+});
