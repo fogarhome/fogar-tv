@@ -54,7 +54,7 @@ function createWs() {
     });
     return function onUpgrade(req, socket, head) {
       const ip = clientIp(req);
-      const url = new URL(req.url, 'http://x');
+      let url; try { url = new URL(req.url, 'http://x'); } catch { return socket.destroy(); }
       if (local[url.pathname]) {
         if (!isLocalTV(req)) return socket.destroy();
         return local[url.pathname](req, socket, head);

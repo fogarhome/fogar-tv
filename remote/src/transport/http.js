@@ -33,7 +33,7 @@ function createHttp({ routes, fallback }) {
   }
   return function handler(req, res) {
     const ip = clientIp(req);
-    const url = new URL(req.url, 'http://x');
+    let url; try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, ''); } // un destino que no se analiza no tumba el servidor
     const p = url.pathname === '/' ? '/index.html' : url.pathname;
     for (const r of open) { const m = matches(r, p); if (m) return go(r, req, res, { url, p, ip, match: m.length ? m : null }); }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '');
