@@ -3,6 +3,8 @@
 // Capacidad «control»: lo que hace un mando de toda la vida sobre la página de la tele. Navegar (con la dirección
 // saneada), historial, reproducir/pausar y saltar en el vídeo, volumen de PipeWire, pulsar por texto o coordenadas,
 // listar enlaces y capturar la pantalla. Cada orden lleva su permiso al lado.
+const { publicUrlError } = require('../auth/redact');
+const { isGateway } = require('../auth/permissions');
 
 /** La capa del agente deja pasar el puntero (o deja de hacerlo). @param {boolean} on */
 const AGENT_PASS = on => `window.TVAgent&&window.TVAgent.pass&&window.TVAgent.pass(${on})`;
@@ -165,7 +167,12 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
   /** @type {import('../transport/commands').Command[]} */
   const commands = [
     // webs y navegación
-    { t: 'nav', perm: 'web', run: m => nav(m.url, m.layout) },
+    // quien no es admin, solo webs públicas (la misma regla que tv_open del agente, que ya la pasó en su herramienta)
+    { t: 'nav', perm: 'web', run: async (m, ctx) => {
+      const u = normUrl(String(m.url || ''));
+      if (u && u !== HOME_URL && !ctx.P.admin && !isGateway(ctx.dev) && (await publicUrlError(u))) return { error: 'Esa dirección no se puede abrir desde aquí' };
+      return nav(m.url, m.layout);
+    } },
     { t: 'links', perm: 'web', run: m => links(m.text) },
     { t: 'clicktext', perm: 'web', run: m => clickText(m.text) },
     { t: 'click', perm: 'web', run: m => clickAt(m.x, m.y) },
