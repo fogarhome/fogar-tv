@@ -65,3 +65,29 @@ function guestFile(tok) {
   return { id: 'vsis0001', name: 'Ana', role: 'guest', h: crypto.createHash('sha256').update(tok).digest('hex'), created: now, seen: now, expires: now + 3600e3 };
 }
 
+test('control: un invitado con «spotify status» no lanza procesos y el systemctl falso funciona', async () => {
+  const fb = fakeBin(); const tok = crypto.randomBytes(16).toString('hex');
+  const s = await start({ files: { 'devices.json': [guestFile(tok)] }, env: { PATH: fb.dir + ':' + process.env.PATH } });
+  try {
+    const g = await s.ws(tok);
+    await g.rpc({ t: 'spotify', a: 'status' });
+    await sleep(300);
+    assert.equal(fs.readFileSync(fb.tot, 'utf8'), '');
+    g.close();
+  } finally { await safeStop(s); fs.rmSync(fb.dir, { recursive: true, force: true }); }
+});
+
+test('un invitado no debe poder tener varios «systemctl restart» del altavoz a la vez', async () => {
+  const fb = fakeBin(); const tok = crypto.randomBytes(16).toString('hex');
+  const s = await start({ files: { 'devices.json': [guestFile(tok)] }, env: { PATH: fb.dir + ':' + process.env.PATH } });
+  try {
+    const g = await s.ws(tok);
+    for (let i = 0; i < 20; i++) g.raw.send(JSON.stringify({ t: 'spotify', a: 'restart' }));
+    await sleep(1000);
+    const vivos = fs.readdirSync(fb.act).length;
+    const total = fs.readFileSync(fb.tot, 'utf8').split('\n').filter(Boolean).length;
+    console.log('RESULT restart', JSON.stringify({ vivos, total }));
+    g.close();
+    assert.ok(vivos <= 1, `${vivos} procesos systemctl vivos a la vez (${total} lanzados) tras 20 mensajes de un invitado`);
+  } finally { await safeStop(s); fs.rmSync(fb.dir, { recursive: true, force: true }); }
+});

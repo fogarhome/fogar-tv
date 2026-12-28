@@ -110,3 +110,21 @@ async function withSpotify(fn) {
 }
 const putPlay = (s, re) => s.logs().split('\n').some(l => l.startsWith('vvmock PUT /me/player/play') && re.test(l));
 
+test('control 2: el invitado sin biblioteca no ve playlists pero sí pone una canción suelta (mock y orden funcionan)', async () => {
+  await withSpotify(async (s, g) => {
+    assert.match(String((await g.rpc({ t: 'spotify', a: 'playlists' })).error), /biblioteca de Spotify es privada/);
+    await g.rpc({ t: 'spotify', a: 'uri', uri: 'spotify:track:4uLU6hMCjMI75M1A2tKUQC' });
+    await new Promise(r => setTimeout(r, 200));
+    assert.ok(putPlay(s, /spotify:track:4uLU6hMCjMI75M1A2tKUQC/), s.logs());
+  });
+});
+
+test('spotify uri «liked» de un invitado sin biblioteca debe negarse (los «me gusta» del titular son privados)', async () => {
+  // playlists/playlist/recent/like sin library y el agente da personal_data a liked/collection (tools.js:125-126); uri no.
+  await withSpotify(async (s, g) => {
+    const r = await g.rpc({ t: 'spotify', a: 'uri', uri: 'liked' });
+    await new Promise(res => setTimeout(res, 200));
+    const played = putPlay(s, /collection/);
+    assert.ok(!played && /privad/.test(String(r && r.error)), 'el invitado ha puesto la biblioteca del titular: ' + JSON.stringify(r) + (played ? ' | PUT /me/player/play con context_uri de la colección' : ''));
+  });
+});
