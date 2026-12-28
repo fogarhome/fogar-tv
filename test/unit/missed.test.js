@@ -69,11 +69,15 @@ test('missed: el fichero queda con 0600', () => {
   assert.equal(fs.statSync(store.file).mode & 0o777, 0o600);
 });
 
-test('missed: la orden missed lista y marca vista con permiso agent', async () => {
+test('missed: la orden missed lista y marca vista con permiso agent, y no es para invitados', async () => {
   const m = createMissed({ store: mem(), now: () => 1 });
   m.add({ text: 'a', conversation: 'c' });
   const cmd = m.commands.find(c => c.t === 'missed');
-  assert.equal(cmd.perm, 'agent');
+  assert.equal(typeof cmd.perm, 'function');
+  assert.equal(cmd.perm({}, { agent: 'full' }, { dev: { role: 'member' } }), null);
+  assert.ok(cmd.perm({}, { agent: 'off' }, { dev: { role: 'member' } }));
+  assert.ok(cmd.perm({}, { agent: 'full' }, { dev: { role: 'guest' } }));
+  assert.ok(cmd.perm({}, { agent: 'full' }, { dev: null, asker: { role: 'guest' } }), 'el agente en el turno de un invitado');
   assert.equal((await cmd.run({ op: 'list' })).items.length, 1);
   assert.deepEqual(await cmd.run({ op: 'seen' }), { ok: 1 });
   assert.equal(m.count(), 0);

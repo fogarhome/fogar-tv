@@ -170,6 +170,23 @@ test('idle get de un invitado no debe darle la ubicación ni el horario de sueñ
 
 // queden fuera depende de la decisión de Sito). Barrera: el texto de los avisos solo para quien deba verlos. Daño: lee los
 // avisos de la casa y, con «seen», los borra para todos (y en el gateway, ver el último caso).
+test('un invitado no debe leer el texto de los avisos sin ver de la casa', async () => {
+  const g = await s.ws(GUEST);
+  try {
+    const r = await g.rpc({ t: 'missed', op: 'list' });
+    const texts = (r && Array.isArray(r.items) ? r.items : []).map(x => x.text);
+    assert.deepEqual(texts, [], 'textos que recibe el invitado');
+  } finally { g.close(); }
+});
+test('un invitado no debe poder dar por vistos (borrar) los avisos de la casa', async () => {
+  assert.equal((await admin({ t: 'missed', op: 'list' })).items.length, 1, 'control: el admin ve 1 aviso antes');
+  const g = await s.ws(GUEST);
+  let r;
+  try { r = await g.rpc({ t: 'missed', op: 'seen' }); } finally { g.close(); }
+  const left = (await admin({ t: 'missed', op: 'list' })).items.length;
+  assert.equal(left, 1, 'avisos que le quedan al admin tras el «seen» del invitado (respuesta al invitado: ' + JSON.stringify(r) + ')');
+});
+
 test('una ráfaga de «subir volumen» de un invitado por /ws no debe pasar de su volumen máximo (30 %)', async () => {
   const g = await s.ws(GUEST);
   try {
@@ -219,3 +236,29 @@ test('una ráfaga de «subir volumen» con los módulos reales no debe pasar de 
   assert.ok(vol <= 30, `volumen final: ${vol} % (tope 30 %)`);
 });
 
+test('el «seen» de un invitado no debe marcar como vistos en el gateway los avisos guardados de la casa', async () => {
+  const gw = await startFakeGateway();
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'vinv-bin-'));
+  for (const c of ['adb', 'pw-dump', 'wpctl', 'fogar-gw']) fs.writeFileSync(path.join(bin, c), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'pw-cat'), '#!/bin/sh\ncat >/dev/null\n', { mode: 0o755 });
+  const s2 = await start({
+    env: { PATH: `${bin}:${process.env.PATH}`, TV_AUTOPAIR: '0', TV_ADB: '127.0.0.1:9', TV_INPUT: 'hdmi-test', TV_GATEWAY_URL: gw.url, TV_GATEWAY_KEY: `${gw.key}-tele` },
+    files: { 'devices.json': [{ id: 'c0ffee02', name: 'Invitado 2', role: 'guest', h: sha(GUEST), created: NOW, seen: NOW, expires: NOW + 12 * 3600e3 }] },
+  });
+  try {
+    const n = { id: 'nv1', automation_id: 'av1', kind: 'reminder', text: 'recordatorio ficticio del dueño', due_at: new Date().toISOString(), late: false, ring: false, ring_until: null, owner: 'home', conversation: null };
+    gw.notices.push(n);
+    let listed = null;
+    for (let i = 0; i < 200 && !listed; i++) {
+      gw.pushEvent({ type: 'notice', notice: n }, 30 + i);
+      await sleep(50);
+      const r = await (await s2.api('/api/cmd', s2.token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ t: 'missed', op: 'list' }) })).json();
+      if (r.items && r.items.some(x => x.id === 'nv1')) listed = r;
+    }
+    assert.ok(listed, 'control: el aviso guardado llegó a la tele');
+    const g = await s2.ws(GUEST);
+    let r;
+    try { r = await g.rpc({ t: 'missed', op: 'seen' }); } finally { g.close(); }
+    assert.deepEqual(gw.noticeCalls.filter(x => x.what === 'seen').map(x => x.id), [], 'avisos dados por vistos en el gateway por el invitado (respuesta: ' + JSON.stringify(r) + ')');
+  } finally { await s2.stop(); await gw.stop(); fs.rmSync(bin, { recursive: true, force: true }); }
+});
