@@ -61,7 +61,8 @@ remote/
     access.js             token maestro, dispositivos (solo hash), ajustes de acceso, emparejar, enlaces de admin
     commands.js           órdenes de acceso: devices, revoke, role, extend, rename, kickguests, pairanswer, adminlink, access, me
     pair-http.js          rutas /pair/* (info, start, confirm, poll, me, admin)
-    ratelimit.js          freno de intentos por IP
+    ratelimit.js          freno de intentos por IP (con ventana) y tope común del código de la tele
+    redact.js             lo que quien no es admin no ve ni abre: páginas de cuenta, URLs con tokens, reposo, webs de casa
   src/tv/
     cdp.js                adaptador de Chrome (CDP): pestaña activa, call/fire, ganchos, reconexión
     android-tv.js         la tele Google TV por ADB (`TV_ADB`): estado (encendido, entrada, volumen) en una lectura, volumen, encendido,
@@ -403,23 +404,42 @@ caducar un dispositivo cierra su WebSocket (4001 / 4002).
 ## Seguridad
 
 - **Token maestro**: se genera si falta (`$TV_STATE_DIR/token`, 0600) y no llega nunca al móvil: se canjea por un dispositivo
-  admin propio (`/pair/admin`) y el manifiesto no lo conserva. De cada dispositivo se guarda solo el sha256 de su
+  admin propio (`/pair/admin`) y el manifiesto no lo conserva. Canjear el maestro o un código de admin crea siempre un
+  dispositivo admin nuevo: el que ya tuviera el navegador sigue como estaba. En el mando, un token guardado que sigue
+  valiendo manda sobre el de un enlace `?t=`/`#t=` (salvo el maestro, que se canjea). De cada dispositivo se guarda solo el sha256 de su
   token; la comparación con el maestro es de tiempo constante.
 - **Registro**: `createLog` tapa el maestro, los `?t=`/`?token=` y los `Bearer`; lo escrito en un campo (`field`) se
   registra solo como longitud. Una prueba de contrato comprueba que el maestro no sale en el registro.
-- **Freno de intentos**: 5 fallos desde una IP → 429 durante 60 s, en `/api/*`, `/pair/*` (confirmar y admin), `/ws` y
-  `/spotify/login`. El código de la tele admite 3 fallos y caduca a los 2 min.
+- **Freno de intentos**: 5 fallos desde una IP en 60 s → 429 durante 60 s, en `/api/*`, `/pair/*` (confirmar y admin), `/ws`
+  y `/spotify/login`; tras un proxy local, la IP es la última de `X-Forwarded-For`. El código de la tele admite 3 fallos y
+  caduca a los 2 min; además, 10 códigos equivocados entre todos en una hora paran el emparejamiento por código durante
+  una hora (pedir acceso a un admin sigue). Una petición nueva desde la misma IP sustituye a la que tenía pendiente, y
+  hay como mucho 4 pendientes. El código se pinta en un mundo aislado de la página, con sombra cerrada.
 - **Dónde escucha**: 127.0.0.1, redes privadas y Tailscale (100.64/10); nunca IPs públicas ni redes de Docker. CDP
   (`TV_CDP_PORT`) solo en 127.0.0.1; `scripts/doctor.sh` lo comprueba.
 - **CSP por página** (`static.js`): mando (`CSP`) y reposo (`IDLE_CSP`) sin `'unsafe-inline'` (solo `'self'` y las
   fuentes de Google); las páginas del escenario (`tpl-*.html` y `/stage/p*.html`, `STAGE_CSP`) llevan
   `'unsafe-inline'` y `https:` a propósito, porque las escribe el agente, pero `connect-src 'self'`. Además, en todas
   las respuestas, `nosniff` y `Referrer-Policy: no-referrer`.
-- **Canales solo para la tele**: `/idle-ws`, `/stage-ws`, `/stage/p*.html` e `/idle/art` exigen `isLocalTV` (bucle
-  local sin cabeceras de proxy); lo reenviado por nginx o Tailscale recibe 403 o se corta.
+- **Canales solo para la tele**: `/idle-ws`, `/stage-ws`, `/stage/p*.html`, `/idle/art` y `/api/*` exigen `isLocalTV` (bucle
+  local sin cabeceras de proxy y `Host` 127.0.0.1/localhost); lo reenviado por nginx o Tailscale recibe 403 o se corta.
+  Los WebSocket locales y `/api/*` rechazan además un `Origin` ajeno (otra web, u otro puerto del mismo equipo).
+- **Origen**: la cookie `tvt` solo abre `/ws` con el `Origin` del mando, y `/pair/*` responde 403 a otro `Origin`. Una
+  ruta que no se puede leer (`//a:99999/`) recibe 400 o se corta, sin tumbar el servidor.
 - **Límites de tamaño**: `/api/cmd` 1,2 MB (413 y cierre), `/pair/*` 2 KB, mensajes WS 64 KB, HTML del escenario 1 MB
   (se guardan las 30 últimas páginas), orden `text` 2000 caracteres, pregunta al agente 1000.
-- **Navegación**: `normUrl` solo deja `http(s)`; otros esquemas (`file:`, `javascript:`, `chrome:`…) se rechazan.
+- **Navegación**: `normUrl` solo deja `http(s)`; otros esquemas (`file:`, `javascript:`, `chrome:`…) se rechazan. Quien no
+  es admin (mando, API o agente) solo abre webs públicas: ni 127.0.0.1/localhost, ni la red de casa o la tailnet, ni las
+  IPs del propio equipo o su dirección pública, también si el nombre resuelve a una de ellas. Desde que quien no es admin
+  toca el navegador (una orden, el puntero, un reciente), la página a la que se llega se repasa igual (también tras una
+  redirección, «atrás» o una pestaña nueva) y, si es de casa, la tele vuelve al inicio; solo lo levanta un admin abriendo
+  una dirección. Recientes no guarda direcciones de casa. Puntero, teclado y atrás/adelante piden «abrir webs»; el
+  puntero solo acepta los botones del mando.
+- **Lo que ve quien no es admin**: el estado sin query ni `#` en la URL ni título de páginas de cuenta; `links` y
+  `clicktext` sin el texto de una página de cuenta y con los enlaces sin query; `idle get` sin ubicación ni horarios;
+  diapositivas con imágenes solo de webs públicas por https. Un dispositivo retirado o caducado deja de tener efecto al
+  momento, aunque su WebSocket aún no se haya cerrado. El agente, en el turno que abrió un mando, no puede más que ese
+  mando; una llamada del gateway que llega fuera de plazo (`deadline_ms`) no se hace.
 - **Cookie** `tvt` del dispositivo: `HttpOnly; SameSite=Lax`.
 
 ## Estado persistido
