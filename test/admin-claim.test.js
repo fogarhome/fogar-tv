@@ -111,3 +111,59 @@ test('canjear el token maestro con la cookie de otro dispositivo crea un admin n
 
 
 // ── cadena completa: código real del cliente + servidor real
+test('control: el móvil del admin abierto sin ?t= se queda con su token de admin', async () => {
+  const s = await start({ files: files() });
+  const b = browser(s);
+  try {
+    const m = await loadMando();
+    b.ls.set('token', JSON.stringify(ADM)); b.ls.set('pname', JSON.stringify('Sito'));
+    await open(b, m, '/');
+    assert.equal(b.stored(), ADM);
+    assert.equal(b.jar.tvt, ADM);
+    fs.rmSync(m.tmp, { recursive: true, force: true });
+  } finally { b.restore(); await s.stop(); }
+});
+
+test('un enlace /?t= con otro token no sustituye el token válido que el móvil ya tenía guardado', async () => {
+  const s = await start({ files: files() });
+  const b = browser(s);
+  try {
+    const m = await loadMando();
+    b.ls.set('token', JSON.stringify(ADM)); b.ls.set('pname', JSON.stringify('Sito'));
+    await open(b, m, '/?t=' + GST);
+    const seen = { stored: b.stored() === GST ? 'GST' : b.stored() === ADM ? 'ADM' : b.stored(), cookie: b.jar.tvt === GST ? 'GST' : b.jar.tvt === ADM ? 'ADM' : b.jar.tvt };
+    fs.rmSync(m.tmp, { recursive: true, force: true });
+    assert.equal(b.stored(), ADM, 'token guardado tras el enlace: ' + JSON.stringify(seen));
+  } finally { b.restore(); await s.stop(); }
+});
+
+test('control: un enlace /?t= con el token maestro en un móvil con un invitado guardado lo cambia por un admin propio', async () => {
+  const s = await start({ files: guestFiles() });
+  const b = browser(s);
+  try {
+    const m = await loadMando();
+    b.ls.set('token', JSON.stringify(GST)); b.ls.set('pname', JSON.stringify('Sito'));
+    await open(b, m, '/?t=' + s.token);
+    const t = b.stored();
+    fs.rmSync(m.tmp, { recursive: true, force: true });
+    assert.ok(t && t !== GST && t !== s.token, 'el móvil se queda con un dispositivo propio, ni el invitado ni el maestro');
+    assert.equal(await role(s, t), 'admin');
+    assert.equal(await role(s, GST), 'guest');
+  } finally { b.restore(); await s.stop(); }
+});
+
+test('tras un enlace /?t= con otro token, canjear #admin= en ese móvil no da admin a ese otro token', async () => {
+  const s = await start({ files: files() });
+  const b = browser(s);
+  try {
+    const m = await loadMando();
+    b.ls.set('token', JSON.stringify(ADM)); b.ls.set('pname', JSON.stringify('Sito'));
+    await open(b, m, '/?t=' + GST);                       // paso 1: el enlace del atacante
+    assert.equal(await role(s, GST), 'guest');            // aún invitado
+    await open(b, m, '/#admin=' + await code(s));         // paso 2: el admin abre su enlace de admin de un solo uso
+    const after = { guestRole: await role(s, GST), stored: b.stored() === GST ? 'GST' : b.stored() === ADM ? 'ADM' : 'otro' };
+    fs.rmSync(m.tmp, { recursive: true, force: true });
+    assert.notEqual(after.guestRole, 'admin', 'tras el canje: ' + JSON.stringify(after));
+  } finally { b.restore(); await s.stop(); }
+});
+
