@@ -471,3 +471,11 @@ test('cdp.js: puerto de la config, ayuda y órdenes contra un Chrome falso', asy
   }
 });
 
+test('update.sh e install.sh no ejecutan los scripts de instalación de las dependencias, y update.sh repite una instalación cortada', () => {
+  for (const f of ['scripts/install.sh', 'scripts/update.sh']) {
+    const runs = fs.readFileSync(path.join(REPO, f), 'utf8').split('\n').filter(l => /\(cd .*&& npm ci /.test(l));
+    assert.ok(runs.length, f);
+    for (const l of runs) assert.match(l, /--ignore-scripts/, `${f}: ${l.trim()}`);
+  }
+  assert.match(fs.readFileSync(path.join(REPO, 'scripts/update.sh'), 'utf8'), /fogar-tv-install 2>\/dev\/null\)" != /, 'update.sh decide por el sello de la instalación');
+});

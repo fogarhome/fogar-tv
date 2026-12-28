@@ -53,15 +53,21 @@ main() {
     exit 1
   fi
   new=$(git rev-parse HEAD)
-  if [ "$old" = "$new" ]; then
+  # las dependencias, por el sello que deja una instalación completa (no por el diff): si un npm ci anterior se cortó, se repite
+  lock_sum=$(fogar_tv_sha256 remote/package-lock.json)
+  deps=0
+  if [ "$(cat remote/node_modules/.fogar-tv-install 2>/dev/null)" != "$lock_sum omit=dev" ]; then deps=1; fi
+  if [ "$old" = "$new" ] && [ $deps = 0 ]; then
     echo "✓ ya estaba al día ($(git log -1 --format='%h %s'))"
   else
-    echo "✓ $(git log --oneline "$old..$new" | wc -l) commits nuevos:"
-    git log --oneline "$old..$new" | sed 's/^/    /'
-    if ! git diff --quiet "$old" "$new" -- remote/package-lock.json; then
-      echo "· remote/package-lock.json ha cambiado: npm ci --omit=dev"
-      (cd remote && npm ci --omit=dev --no-audit --no-fund)
-      lock_sum=$(fogar_tv_sha256 remote/package-lock.json)
+    if [ "$old" != "$new" ]; then
+      echo "✓ $(git log --oneline "$old..$new" | wc -l) commits nuevos:"
+      git log --oneline "$old..$new" | sed 's/^/    /'
+    fi
+    if [ $deps = 1 ]; then
+      echo "· remote/package-lock.json ha cambiado (o la última instalación no acabó): npm ci --omit=dev"
+      rm -f remote/node_modules/.fogar-tv-install
+      (cd remote && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)
       printf '%s omit=dev\n' "$lock_sum" >remote/node_modules/.fogar-tv-install
     fi
     if ! git diff --quiet "$old" "$new" -- systemd/ config/ remote/nginx-mando.conf; then
