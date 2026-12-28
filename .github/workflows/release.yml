@@ -24,4 +24,5 @@ jobs:
       build: >-
         mkdir -p dist &&
         git ls-files -z -- . ':!:.agents' ':!:.claude' | tar --null -T - -czf "dist/fogar-tv-$VERSION.tar.gz" --transform "s,^,fogar-tv-$VERSION/,"
-      commit-assets: CHANGELOG.md package.json package-lock.json
+      # Vacío: el bot no devuelve nada a main (la versión queda en la etiqueta y en el tar.gz).
+      commit-assets: ""
