@@ -9,7 +9,7 @@ const { send, json, readBody, reqToken, isLocalTV } = require('./http-util');
 /**
  * @param {{
  *   limiter: { blocked: (ip: string) => boolean, fail: (ip: string) => void },
- *   auth: { okToken: (t: any) => boolean, tokenDev: (t: any) => any },
+ *   auth: { okToken: (t: any) => boolean, tokenDev: (t: any) => any, isMaster: (t: any) => boolean, permsOf: (d: any) => any },
  *   run: (m: any, ws: any, ctx: { dev: any }) => Promise<any>,
  *   stateFor: (P: any) => object,
  *   stage: { stage: { kind: any, data: any }, events: any[], lastEvent: () => number },
@@ -21,8 +21,8 @@ module.exports = function createApiRoutes({ limiter, auth, run, stateFor, stage,
     if (!isLocalTV(req)) return send(res, 403, 'solo desde este equipo');
     if (limiter.blocked(ip)) return send(res, 429, 'demasiados intentos');
     const tok = reqToken(req, url);
-    if (!auth.okToken(tok)) { limiter.fail(ip); return send(res, 401, 'no autorizado'); }
-    const apiDev = auth.tokenDev(tok);
+    const apiDev = auth.okToken(tok) ? auth.tokenDev(tok) : null;   // una sola vez: si caduca entre medias no queda como maestro
+    if (!apiDev && !auth.isMaster(tok)) { limiter.fail(ip); return send(res, 401, 'no autorizado'); }
     if (req.method === 'GET' && url.pathname === '/api/state') return json(res, 200, { ...stateFor(auth.permsOf(apiDev)), stage: stage.stage.kind, askBusy: agentBusy() });
     if (req.method === 'GET' && url.pathname === '/api/events') {
       const since = Number(url.searchParams.get('since')) || 0;

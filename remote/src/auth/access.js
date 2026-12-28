@@ -6,7 +6,7 @@
 const fs = require('node:fs');
 const crypto = require('node:crypto');
 const { readJson, writeJson } = require('../core/json-store');
-const { ROLES, PERM_DEFAULT, ADMIN_PERMS, permSan, isGateway } = require('./permissions');
+const { ROLES, PERM_DEFAULT, ADMIN_PERMS, NO_PERMS, permSan, isGateway } = require('./permissions');
 
 const sha = x => crypto.createHash('sha256').update(x).digest('hex');
 const cleanName = n => String(n || '').replace(/[^\p{L}\p{N} ._'-]/gu, '').trim().slice(0, 24);
@@ -16,7 +16,7 @@ const CODE_ABC = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // sin 0/O ni 1/I para pode
 const codeNorm = c => String(c || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
 
 /**
- * @typedef {{ id: string, name: string, role: import('./permissions').Role, h: string, created: number, seen: number, expires: number | null }} Device
+ * @typedef {{ id: string, name: string, role: import('./permissions').Role, h: string, created: number, seen: number, expires: number | null, gone?: boolean }} Device
  * @typedef {{ isOnline(id: string): boolean, close(id: string, code: number, reason: string): void, pushMe(id: string): void,
  *             adminCount(): number, notifyAdmins(msg: object): void }} Sessions
  * @typedef {{ ready(): boolean, showCode(code: string, name: string): Promise<void> | void, hideCode(): void }} TvScreen
@@ -55,7 +55,7 @@ function createAccess({ files, adminUrl, log, sessions, tv, now = Date.now }) {
   const accessSave = () => writeJson(files.access, access, { pretty: true });
   /** @param {Device | null} dev */
   // el agente por el gateway (#480) es un miembro, pero con escenario (decisión de Sito); lo demás, lo que el admin ponga a los miembros
-  const permsOf = dev => !dev || dev.role === 'admin' ? ADMIN_PERMS : { ...(access[dev.role] || access.guest), admin: false, ...(isGateway(dev) && { stage: true }) };
+  const permsOf = dev => dev && dev.gone ? NO_PERMS : !dev || dev.role === 'admin' ? ADMIN_PERMS : { ...(access[dev.role] || access.guest), admin: false, ...(isGateway(dev) && { stage: true }) };
   const guestExpiry = () => access.guestHours > 0 ? now() + access.guestHours * 3600e3 : null;
 
   function expire(d) {

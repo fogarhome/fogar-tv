@@ -18,7 +18,7 @@ function createWs() {
    * @param {{
    *   log: { info: Function },
    *   limiter: { blocked: (ip: string) => boolean, fail: (ip: string) => void },
-   *   auth: { okToken: (t: any) => boolean, tokenDev: (t: any) => any },
+   *   auth: { okToken: (t: any) => boolean, tokenDev: (t: any) => any, isMaster: (t: any) => boolean },
    *   run: (m: any, ws: any) => Promise<any>,
    *   local: Record<string, (req: any, socket: any, head: any) => void>,   // canales de la tele: ruta -> upgrade
    *   onStageSocket: (ws: any) => void,
@@ -37,6 +37,7 @@ function createWs() {
       ws.on('error', () => {});
       ws.on('close', () => { if (d.onClose) d.onClose(ws); });
       ws.on('message', (data, isBinary) => {
+        if (ws.readyState !== WebSocket.OPEN) return;                    // cerrándose (retirado, caducado): nada tiene efecto
         if (isBinary) return void (d.onBinary && d.onBinary(Buffer.isBuffer(data) ? data : Buffer.concat(/** @type {Buffer[]} */ (data)), ws));
         const s = data.toString();
         const c = s.charCodeAt(0);
@@ -61,11 +62,11 @@ function createWs() {
       }
       if (d.limiter.blocked(ip) || url.pathname !== '/ws') return socket.destroy();
       const tok = url.searchParams.get('t') || cookieTok(req);
-      if (!d.auth.okToken(tok)) {
+      const dev = d.auth.okToken(tok) ? d.auth.tokenDev(tok) : null;   // una sola vez: si caduca entre medias no queda como maestro
+      if (!dev && !d.auth.isMaster(tok)) {
         d.limiter.fail(ip);
         return wss.handleUpgrade(req, socket, head, ws => ws.close(4001, 'token'));
       }
-      const dev = d.auth.tokenDev(tok);
       wss.handleUpgrade(req, socket, head, ws => { ws.devId = dev ? dev.id : null; wss.emit('connection', ws, req); });
     };
   }

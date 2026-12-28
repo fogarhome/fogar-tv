@@ -165,7 +165,7 @@ test('WebSocket del mando: un mensaje binario llega a onBinary y el cierre a onC
   const got = [], closed = [];
   const w = createWs();
   const onUpgrade = w.wire({
-    log: { info() {} }, limiter: { blocked: () => false, fail() {} }, auth: { okToken: () => true, tokenDev: () => null },
+    log: { info() {} }, limiter: { blocked: () => false, fail() {} }, auth: { okToken: () => true, tokenDev: () => null, isMaster: () => true },
     run: async () => ({}), local: {}, onStageSocket() {}, onLine() {}, greet: () => [],
     onBinary: (buf, sock) => got.push([buf, sock]), onClose: sock => closed.push(sock),
   });

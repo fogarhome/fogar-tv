@@ -306,7 +306,7 @@ for (const list of [talk.commands, gateway.commands, netflixCommands, youtube.co
 async function run(m, sock, ctx = {}) {
   if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
   const dev = sock ? devOf(sock) : ctx.dev || null;
-  if (sock && sock.devId && !dev) return { error: 'acceso retirado' };
+  if (sock && sock.devId && (!dev || dev.gone)) return { error: 'acceso retirado' };
   return commands.dispatch(m, { dev, ws: sock, quiet: !!ctx.quiet });
 }
 
