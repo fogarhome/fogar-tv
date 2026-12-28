@@ -404,9 +404,13 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
     gw.send(prefix(t.mode || 'full', t.who || '') + text);
   }
 
+  const foreign = new Set();                             // turnIds de avisos y de otros aparatos (los últimos)
   gw.on(ev => {
+    const ours = ev.type !== 'turn_start' || (ev.origin !== 'push' && ev.self !== false);   // un aviso o el turno de otro aparato, no
+    if (!ours) { foreign.add(ev.turnId); if (foreign.size > 50) foreign.delete(foreign.values().next().value); }
+    if (ev.type === 'turn_error' && foreign.has(ev.turnId)) return;   // su error no corta el nuestro
     // el turn_start del parado llega sin turno enviado esperándolo (parado sin más, o el nuevo aún graba): ya tiene id
-    if (ev.type === 'turn_start' && ghostPending && !(turn && turn.sent)) { ghostPending = false; ghostId = ev.turnId; }
+    if (ev.type === 'turn_start' && ours && ghostPending && !(turn && turn.sent)) { ghostPending = false; ghostId = ev.turnId; }
     if (tail) {                                            // el turno acabó, pero su audio aún puede llegar
       if (ev.type === 'audio' && ev.seq === tail.seq) { hear(tail, ev); route(tail.out, tail.ws, ev); armTail(); return; }
       if (ev.type === 'down') silence();
@@ -419,7 +423,7 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
     arm();
     switch (ev.type) {
       case 'turn_start':
-        if (!turn.turnId) {
+        if (!turn.turnId && ours) {
           turn.turnId = ev.turnId; turn.seq = ev.seq; if (turn.out === 'tv') spk('start');
           if (turn.out === 'tv' || turn.out === 'phone') voiceOn(turn.ws); else voiceOff();
           if (ghostPending) { ghostPending = false; turn.maybeGhost = true; }

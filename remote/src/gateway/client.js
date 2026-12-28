@@ -23,7 +23,7 @@ const PROTOCOL_UNSUPPORTED = 4003, BAD_KEY = 4010, KEY_REVOKED = 4200, AGENT_NOT
 const isFix = c => c >= 4000 && c < 4900;                    // frame de audio del Gateway: 0xA1 + turn_seq (uint16 BE) + PCM16 LE 24 kHz mono
 
 /**
- * @typedef {{type:'partial',text:string} | {type:'final',text:string} | {type:'turn_start',turnId:string,seq:number}
+ * @typedef {{type:'partial',text:string} | {type:'final',text:string} | {type:'turn_start',turnId:string,seq:number,origin?:string,self?:boolean}
  *   | {type:'token',turnId:string,text:string} | {type:'turn_end',turnId:string} | {type:'audio',seq:number,pcm:Buffer,frame:Buffer}
  *   | {type:'turn_error',turnId:string,message:string} | {type:'down'} | {type:'rejected'} | {type:'incompatible'} | {type:'refused',reason:string} | ToolEvent} GwEvent
  */
@@ -89,7 +89,7 @@ function createGatewayClient({ url, key, agent, log, WebSocketImpl = WebSocket, 
     switch (m && m.type) {
       case 'transcription_partial': return emit({ type: 'partial', text: String(m.text ?? '') });
       case 'transcription': return emit({ type: 'final', text: String(m.text ?? '') });
-      case 'turn_start': return emit({ type: 'turn_start', turnId: m.turn_id, seq: m.turn_seq });
+      case 'turn_start': return emit({ type: 'turn_start', turnId: m.turn_id, seq: m.turn_seq, origin: String(m.origin ?? 'user'), self: !m.by || m.by.self !== false });
       case 'token': return emit({ type: 'token', turnId: m.turn_id, text: String(m.text ?? '') });
       case 'turn_end': return emit({ type: 'turn_end', turnId: m.turn_id });
       case 'error': if (m.code === 'TURN_ERROR') emit({ type: 'turn_error', turnId: m.turn_id, message: String(m.message ?? '') }); return;

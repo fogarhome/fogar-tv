@@ -124,3 +124,30 @@ async function guestAsks(foreign) {
   client.close(); await g.stop();
   return { r, msgs };
 }
+test('control: sin turnos ajenos, el invitado recibe su propia respuesta', async () => {
+  const { r, msgs } = await guestAsks(null);
+  assert.deepEqual(r, { ok: 1, reply: 'Son las diez.' });
+  assert.ok(msgs.some(m => m.ev === 'done' && m.reply === 'Son las diez.'));
+});
+test('el móvil de un invitado debe no recibir el texto de un aviso (push) que empieza tras su pregunta', async () => {
+  const secret = 'Sito: cita en la clínica a las 17:00.';
+  const { r, msgs } = await guestAsks({ start: { conversation: 'conv-privada-sito', origin: 'push', by: null }, text: secret });
+  console.log('OBSERVADO push → invitado:', JSON.stringify(r));
+  assert.ok(!JSON.stringify(msgs).includes(secret) && !JSON.stringify(r).includes(secret), 'el aviso ajeno no debe llegar al móvil del invitado');
+});
+test('el móvil de un invitado debe no recibir el turno de otro aparato de la casa que empieza tras su pregunta', async () => {
+  const secret = 'El código de la alarma es 4321.';
+  const { r, msgs } = await guestAsks({ start: { conversation: 'conv-casa', origin: 'user', by: { device_id: 'movil-sito', name: 'Sito', self: false } }, text: secret });
+  console.log('OBSERVADO otro aparato → invitado:', JSON.stringify(r));
+  assert.ok(!JSON.stringify(msgs).includes(secret) && !JSON.stringify(r).includes(secret), 'el turno de otro aparato no debe llegar al móvil del invitado');
+});
+
+function fakeFetch(httpsOk) {
+  const calls = [];
+  const f = async url => {
+    calls.push(url);
+    if (url.startsWith('https:') && !httpsOk) throw new Error('ECONNREFUSED');
+    return { ok: true, json: async () => ({ service: 'fogar-gateway', name: 'green-house', version: '5.32.1' }) };
+  };
+  return { f, calls };
+}
