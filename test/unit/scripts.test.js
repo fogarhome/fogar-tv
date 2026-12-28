@@ -38,7 +38,7 @@ function stubs(extra = {}) {
   const mk = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/bin/bash\necho "${name} $*" >>"${log}"\n${body}\n`, { mode: 0o755 });
   const base = {
     systemctl: 'exit 1', loginctl: 'exit 1', sudo: 'exit 1', journalctl: 'exit 0', npm: 'exit 0',
-    'google-chrome': 'exit 0', xinit: 'exit 0', xrandr: 'exit 0', xset: 'exit 0', openbox: 'exit 0',
+    'google-chrome': 'exit 0', xinit: 'exit 0', xrandr: 'exit 0', xset: 'exit 0', openbox: 'exit 0', python3: 'exit 1', // python3 existe; sus librerías X, no
     ...extra,
   };
   for (const [n, b] of Object.entries(base)) if (b !== null) mk(n, b);
@@ -470,3 +470,4 @@ test('cdp.js: puerto de la config, ayuda y órdenes contra un Chrome falso', asy
     await new Promise(r => srv.close(r));
   }
 });
+
