@@ -141,3 +141,52 @@ test('idle get de un invitado no debe darle la ubicación ni el horario de sueñ
 
 // queden fuera depende de la decisión de Sito). Barrera: el texto de los avisos solo para quien deba verlos. Daño: lee los
 // avisos de la casa y, con «seen», los borra para todos (y en el gateway, ver el último caso).
+test('una ráfaga de «subir volumen» de un invitado por /ws no debe pasar de su volumen máximo (30 %)', async () => {
+  const g = await s.ws(GUEST);
+  try {
+    await g.wait(m => m.t === 'me');
+    for (let i = 0; i < 12; i++) g.raw.send(JSON.stringify({ t: 'vol', d: 'up' }));
+    await sleep(2000);
+  } finally { g.close(); }
+  const v = Number(fs.readFileSync(volFile, 'utf8'));
+  assert.ok(v <= 30, `volumen final tras la ráfaga: ${v} % (tope 30 %)`);
+});
+test('control: subiendo de una en una, el invitado se para en su volumen máximo', async () => {
+  await admin({ t: 'volset', v: 20 });
+  assert.equal(Number(fs.readFileSync(volFile, 'utf8')), 20);
+  const g = await s.ws(GUEST);
+  try {
+    const rs = [];
+    for (let i = 0; i < 4; i++) rs.push(await g.rpc({ t: 'vol', d: 'up' }));
+    assert.equal(Number(fs.readFileSync(volFile, 'utf8')), 30);
+    assert.match(String(rs[rs.length - 1].error), /Volumen máximo: 30/);
+  } finally { g.close(); }
+});
+// la misma ráfaga sin servidor: control.js + commands.js + devices.createAudio reales; solo wpctl es un doble
+test('una ráfaga de «subir volumen» con los módulos reales no debe pasar de volMax', async () => {
+  let vol = 20;
+  const exec = async args => {
+    if (args[0] === 'get-volume') return `Volume: ${(vol / 100).toFixed(2)}\n`;
+    if (args[0] === 'set-volume') {
+      await sleep(30);
+      const a = args[2], d = Number(a.replace(/\D/g, ''));
+      if (a.endsWith('%+')) vol = Math.min(args.includes('-l') ? 100 : 150, vol + d);
+      else if (a.endsWith('%-')) vol = Math.max(0, vol - d);
+      else vol = Math.round(Number(a) * 100);
+    }
+    return '';
+  };
+  const audio = createAudio({ runtimeDir: os.tmpdir(), exec });
+  const state = { vol: null, muted: false, url: '' };
+  const control = createControl({ cdp: { call: async () => ({}) }, state, broadcast() {}, key: () => ({ ok: 1 }), audio, cfg: { HOME_URL: 'http://x/', SELF: 'http://x' }, leaveStage() {} });
+  const P = { ...permSan({ volMax: 30 }), admin: false };
+  const cmds = createCommands({ permsOf: () => P });
+  cmds.register(control.commands);
+  await control.volRead();
+  assert.equal(state.vol, 20);
+  const dev = { id: 'c0ffee01', role: 'guest' };
+  await Promise.all(Array.from({ length: 12 }, () => cmds.dispatch({ t: 'vol', d: 'up' }, { dev })));
+  await sleep(300);
+  assert.ok(vol <= 30, `volumen final: ${vol} % (tope 30 %)`);
+});
+

@@ -44,8 +44,13 @@ function createAudio({ runtimeDir, exec }) {
     },
     toggleMute: () => wp(['set-mute', SINK, 'toggle']),
     unmute: () => wp(['set-mute', SINK, '0']),
-    /** @param {number} n pasos de 5 % (negativo = bajar); nunca por encima del 100 % */
-    step: n => wp(['set-volume', SINK, `${Math.abs(n) * 5}%${n > 0 ? '+' : '-'}`, ...(n > 0 ? ['-l', '1.0'] : [])]),
+    /** @param {number} n pasos de 5 % (negativo = bajar) @param {number} [max] tope del dispositivo (volMax): al subir, nunca por encima */
+    async step(n, max = 100) {
+      if (n <= 0 || max >= 100) return wp(['set-volume', SINK, `${Math.abs(n) * 5}%${n > 0 ? '+' : '-'}`, ...(n > 0 ? ['-l', '1.0'] : [])]);
+      const m = /Volume:\s*([\d.]+)/.exec(await wp(['get-volume', SINK]));
+      if (!m) return '';
+      return wp(['set-volume', SINK, (Math.min(max, Math.round(parseFloat(m[1]) * 100) + n * 5) / 100).toFixed(2)]);
+    },
     /** @param {number} v de 0 a 100 */
     set: v => wp(['set-volume', SINK, (v / 100).toFixed(2)]),
   };

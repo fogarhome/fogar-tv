@@ -77,17 +77,18 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
     const v = await audio.read();
     if (v) { state.vol = v.vol; state.muted = v.muted; }
   }
-  let volQ = 0, volRun = false;
+  let volQ = 0, volRun = false, volMaxQ = 100;   // el lote de pulsaciones lleva el tope más bajo de quien ha pulsado
   /** @param {any} d @param {number} [max] */
-  async function vol(d, max) {
+  async function vol(d, max = 100) {
     if (d === 'mute') { await audio.toggleMute(); await volRead(); broadcast(); return { vol: state.vol, muted: state.muted }; }
     volQ += d === 'up' ? 1 : d === 'down' ? -1 : 0;
+    volMaxQ = Math.min(volMaxQ, max);
     if (!volRun) {
       volRun = true;
       try {
         while (volQ) {
-          const n = volQ; volQ = 0;
-          await audio.step(n, max);
+          const n = volQ, m = volMaxQ; volQ = 0; volMaxQ = 100;
+          await audio.step(n, m);
         }
         await volRead();
       } finally { volRun = false; }
