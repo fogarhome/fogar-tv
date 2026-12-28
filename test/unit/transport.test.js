@@ -40,7 +40,9 @@ test('IP real tras el proxy local y tele solo en bucle local sin proxy', () => {
   assert.equal(clientIp(req('GET', '/', '::ffff:192.168.1.5')), '192.168.1.5');
   assert.equal(clientIp(req('GET', '/', '127.0.0.1', { 'x-forwarded-for': '10.0.0.7, 127.0.0.1' })), '10.0.0.7');
   assert.equal(clientIp(req('GET', '/', '192.168.1.5', { 'x-forwarded-for': '1.2.3.4' })), '192.168.1.5', 'solo se fía del proxy local');
-  assert.equal(isLocalTV(req('GET', '/', '::1')), true);
+  assert.equal(isLocalTV(req('GET', '/', '::1', { host: '127.0.0.1:8787' })), true);
+  assert.equal(isLocalTV(req('GET', '/', '::1', { host: 'tele.ts.net' })), false, 'un proxy que reenvía sin cabeceras trae el nombre público');
+  assert.equal(isLocalTV(req('GET', '/', '127.0.0.1', { host: 'rebind.example:8787' })), false, 'un nombre ajeno que apunta a 127.0.0.1');
   assert.equal(isLocalTV(req('GET', '/', '127.0.0.1', { 'tailscale-user-login': 'x' })), false);
   assert.equal(isLocalTV(req('GET', '/', '192.168.1.50')), false);
 });
@@ -161,4 +163,12 @@ test('listen(): onListening solo cuando ya escucha en 127.0.0.1, y nunca si ahí
   assert.equal(failed, 1);
   assert.equal(called, 0);
   busy.close();
+});
+
+test('una IPv6 cuenta por su /64 para el freno y los huecos de emparejar', () => {
+  const a = clientIp(req('GET', '/', '2001:db8:1:2:aaaa::1')), b = clientIp(req('GET', '/', '2001:db8:1:2::9'));
+  assert.equal(a, b);
+  assert.notEqual(a, clientIp(req('GET', '/', '2001:db8:1:3::9')));
+  assert.equal(clientIp(req('GET', '/', '127.0.0.1', { 'x-forwarded-for': '2001:db8:1:2:ffff::7' })), a);
+  assert.equal(clientIp(req('GET', '/', '::ffff:192.168.1.5')), '192.168.1.5');
 });

@@ -4,7 +4,7 @@
 // del escenario, sin token pero solo desde el propio Chrome). En /ws, además de órdenes JSON, llegan líneas cortas:
 // «p<ts>» (eco para medir latencia) y las del puntero («m dx dy», «w dx dy», «c 1», «b 1 1»…).
 const { WebSocketServer, WebSocket } = require('ws');
-const { clientIp, isLocalTV, cookieTok } = require('./http-util');
+const { clientIp, isLocalTV, cookieTok, sameOrigin } = require('./http-util');
 
 const OPTS = { noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 };
 
@@ -57,11 +57,11 @@ function createWs() {
       const ip = clientIp(req);
       let url; try { url = new URL(req.url, 'http://x'); } catch { return socket.destroy(); }
       if (local[url.pathname]) {
-        if (!isLocalTV(req)) return socket.destroy();
+        if (!isLocalTV(req) || !sameOrigin(req)) return socket.destroy();   // solo las páginas de la propia tele
         return local[url.pathname](req, socket, head);
       }
       if (d.limiter.blocked(ip) || url.pathname !== '/ws') return socket.destroy();
-      const tok = url.searchParams.get('t') || cookieTok(req);
+      const tok = url.searchParams.get('t') || (sameOrigin(req) ? cookieTok(req) : '');   // la cookie, solo desde el propio mando
       const dev = d.auth.okToken(tok) ? d.auth.tokenDev(tok) : null;   // una sola vez: si caduca entre medias no queda como maestro
       if (!dev && !d.auth.isMaster(tok)) {
         d.limiter.fail(ip);

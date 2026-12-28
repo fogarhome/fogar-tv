@@ -53,11 +53,19 @@ function net64(a) {
   const full = t === undefined ? hs : [...hs, ...Array(8 - hs.length - ts.length).fill('0'), ...ts];
   return full.slice(0, 4).map(x => parseInt(x, 16).toString(16)).join(':') + '::/64';
 }
-// solo el navegador de la propia tele (bucle local, sin pasar por el proxy de Tailscale)
+// solo el navegador de la propia tele (bucle local, sin pasar por el proxy de Tailscale) y pidiendo por la dirección local:
+// un proxy que reenviara sin cabeceras trae el nombre público en Host
+const LOOP_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 function isLocalTV(req) {
   const a = req.socket.remoteAddress || '';
   const loop = a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
-  return loop && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'] && !req.headers['tailscale-user-login'];
+  return loop && LOOP_HOST.test(String(req.headers.host || '')) && !req.headers['x-forwarded-for'] && !req.headers['x-forwarded-host'] && !req.headers['tailscale-user-login'];
+}
+// la petición la hace una página del propio mando (o algo que no es un navegador, sin Origin): no otra web ni otro puerto
+function sameOrigin(req) {
+  const o = req.headers.origin;
+  if (!o) return true;
+  try { return new URL(o).host.toLowerCase() === String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase(); } catch { return false; }
 }
 
-module.exports = { TYPES, send, json, readBody, cookieTok, setCookie, reqToken, clientIp, isLocalTV };
+module.exports = { TYPES, send, json, readBody, cookieTok, setCookie, reqToken, clientIp, isLocalTV, sameOrigin };

@@ -4,7 +4,7 @@
 // permisos del dispositivo dueño del token; el token maestro es admin). Solo desde este equipo (isLocalTV: ni la LAN, ni la
 // tailnet, ni lo que llega por un proxy como Tailscale Serve/Funnel): fuera de la tele se entra por el mando o por el Fogar
 // Gateway, al que es la tele quien se conecta (/events), esté en este equipo o en otro.
-const { send, json, readBody, reqToken, isLocalTV } = require('./http-util');
+const { send, json, readBody, reqToken, isLocalTV, sameOrigin } = require('./http-util');
 
 /**
  * @param {{
@@ -18,7 +18,7 @@ const { send, json, readBody, reqToken, isLocalTV } = require('./http-util');
  */
 module.exports = function createApiRoutes({ limiter, auth, run, stateFor, stage, agentBusy }) {
   async function api(req, res, { url, ip }) {
-    if (!isLocalTV(req)) return send(res, 403, 'solo desde este equipo');
+    if (!isLocalTV(req) || !sameOrigin(req)) return send(res, 403, 'solo desde este equipo');   // ni otra web abierta en este equipo
     if (limiter.blocked(ip)) return send(res, 429, 'demasiados intentos');
     const tok = reqToken(req, url);
     const apiDev = auth.okToken(tok) ? auth.tokenDev(tok) : null;   // una sola vez: si caduca entre medias no queda como maestro

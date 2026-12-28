@@ -167,3 +167,21 @@ test('tras un enlace /?t= con otro token, canjear #admin= en ese móvil no da ad
   } finally { b.restore(); await s.stop(); }
 });
 
+test('control: /pair/me del propio mando (JSON, mismo origen) renueva la cookie', async () => {
+  const s = await start({ files: guestFiles() });
+  try {
+    const r = await rawPost(s, '/pair/me', JSON.stringify({ t: GST }), { 'Content-Type': 'application/json', Origin: `http://127.0.0.1:${s.port}`, 'Sec-Fetch-Site': 'same-origin' });
+    assert.equal(r.status, 200);
+    assert.ok(String(r.headers['set-cookie'] || '').includes('tvt=' + GST));
+  } finally { await s.stop(); }
+});
+
+test('/pair/me pedido desde otro sitio no fija la cookie del mando', async () => {
+  const s = await start({ files: guestFiles() });
+  try {
+    const body = `{"t":"${GST}","x":"="}`;           // name={"t":"…","x":" value="}  →  JSON válido
+    const r = await rawPost(s, '/pair/me', body, { 'Content-Type': 'text/plain;charset=UTF-8', Origin: 'https://otro-sitio.example', 'Sec-Fetch-Site': 'cross-site', 'Sec-Fetch-Mode': 'navigate', 'Sec-Fetch-Dest': 'document' });
+    assert.ok(!String(r.headers['set-cookie'] || '').includes('tvt=' + GST), 'Set-Cookie: ' + r.headers['set-cookie']);
+    assert.equal(r.status, 403, r.body);
+  } finally { await s.stop(); }
+});

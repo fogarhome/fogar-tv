@@ -2,7 +2,7 @@
 // @ts-check
 // Rutas HTTP de emparejar (/pair/*): pedir y confirmar el código de la tele, pedir permiso a un admin, comprobar el
 // dispositivo y canjear un enlace de admin o el token maestro. Todas con freno de intentos y cookie del dispositivo.
-const { send, json, readBody, cookieTok, setCookie } = require('../transport/http-util');
+const { send, json, readBody, cookieTok, setCookie, sameOrigin } = require('../transport/http-util');
 const { createRateLimiter } = require('./ratelimit');
 
 /**
@@ -18,6 +18,7 @@ module.exports = function createPairRoutes({ acc, limiter, codeLimiter = createR
   const CODE_BLOCKED = 'Demasiados intentos con el código. Pide acceso a un administrador o espera un rato.';
   async function pair(req, res, { p, ip }) {
     if (req.method !== 'POST') return send(res, 405, '');
+    if (!sameOrigin(req)) return json(res, 403, { error: 'Solo desde el mando' });   // otra web no fija ni usa la cookie del mando
     if (blocked(ip)) return json(res, 429, { error: 'Demasiados intentos. Espera un minuto.' });
     const body = await readBody(req, 2048);
     if (body === null) return send(res, 413, '', { Connection: 'close' });
