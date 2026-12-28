@@ -4,7 +4,7 @@
 // Orden: la dirección escrita a mano (si la hay, es la única: si no responde, no se busca otra); si no, este equipo
 // (127.0.0.1 y el puerto, sin barrer otros); si no, los equipos en línea de la tailnet, en paralelo y con un plazo corto.
 const { execFile } = require('node:child_process');
-const { isIP } = require('node:net');
+const { isIP, BlockList } = require('node:net');
 
 const PORT = 8004;
 // Gateway 5.2.1: publica https en el primer puerto libre de esta lista (o se queda en `port` si ya iba ahí);
@@ -33,13 +33,17 @@ function endpoints(input, port = PORT) {
 }
 
 /** ¿Es este equipo? (en él el gateway va por http plano). @param {string} host */
+// IP de la tailnet (100.64.0.0/10 o fd7a:115c:a1e0::/48): el tráfico va por el túnel cifrado de Tailscale
+const TAILNET = new BlockList(); TAILNET.addSubnet('100.64.0.0', 10, 'ipv4'); TAILNET.addSubnet('fd7a:115c:a1e0::', 48, 'ipv6');
+/** @param {string} host */
+const tailnetIp = host => { const h = host.replace(/^\[|\]$/g, ''), v = isIP(h); return !!v && TAILNET.check(h, v === 6 ? 'ipv6' : 'ipv4'); };
 const isLoopback = host => host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]';
 
 /**
- * ¿Hay un Fogar ahí? Un equipo sin esquema que no es este se prueba por https y, si no, por http (en la tailnet el
+ * ¿Hay un Fogar ahí? Un equipo sin esquema que no es este se prueba solo por https (en la tailnet el
  * gateway puede servir https, y entonces http plano contesta 400); con esquema, solo como se escribió. Un nombre sin
  * puerto (ni IP: el certificado de ts.net no vale para una IP) prueba https en TLS_PORTS (gateway 5.2.1), https 443 y
- * 8443 (5.2.0), https en `port` (5.1) y http en `port`. Cada intento con su plazo. @param {string} input @param {{ port?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} [o]
+ * 8443 (5.2.0) y https en `port` (5.1); http, solo con el esquema escrito, en este equipo o en una IP de la tailnet. Cada intento con su plazo. @param {string} input @param {{ port?: number, timeoutMs?: number, fetchImpl?: typeof fetch }} [o]
  * @returns {Promise<{ http: string, ws: string, host: string, name: string, version: string, pairing: any } | null>}
  */
 async function probe(input, { port = PORT, timeoutMs = 1500, fetchImpl = fetch } = {}) {
@@ -49,9 +53,11 @@ async function probe(input, { port = PORT, timeoutMs = 1500, fetchImpl = fetch }
   const bare = !/^[a-z]+:\/\//i.test(raw);
   const named = !isLoopback(first.host) && !isIP(first.host.replace(/^\[|\]$/g, ''));
   const noPort = !new URL('http://' + raw).port;
+  // sin esquema y hacia otro equipo, solo https: si no contesta, no se cae a http/ws en claro (quien esté en medio sería el
+  // gateway). http hacia otro equipo, solo escrito a mano con su esquema o a una IP de la tailnet
   const tries = !bare || isLoopback(first.host) ? [first]
-    : named && noPort ? [...TLS_PORTS.map(p => `https://${first.host}:${p}`), `https://${first.host}`, `https://${first.host}:8443`, `https://${first.host}:${port}`].map(u => endpoints(u, port)).concat(first)
-    : [endpoints(first.http.replace(/^http:/, 'https:')), first]; // IP o puerto escrito: https y http en ese puerto
+    : named && noPort ? [...TLS_PORTS.map(p => `https://${first.host}:${p}`), `https://${first.host}`, `https://${first.host}:8443`, `https://${first.host}:${port}`].map(u => endpoints(u, port))
+    : [endpoints(first.http.replace(/^http:/, 'https:')), ...(tailnetIp(first.host) ? [first] : [])]; // IP o puerto escrito: https en ese puerto (y http si es una IP de la tailnet, que ya va cifrada)
   for (const e of tries) {
     if (!e) continue;
     try {

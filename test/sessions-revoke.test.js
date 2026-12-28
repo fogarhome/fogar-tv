@@ -151,3 +151,14 @@ function fakeFetch(httpsOk) {
   };
   return { f, calls };
 }
+test('control: elegir gateway por nombre con https respondiendo usa wss', async () => {
+  const { f } = fakeFetch(true);
+  const g = await discover.probe('green-house', { fetchImpl: f });
+  assert.ok(g && g.ws.startsWith('wss://'), JSON.stringify(g));
+});
+test('elegir gateway por nombre debe no caer a http/ws en claro hacia otro equipo si https no responde', async () => {
+  const { f, calls } = fakeFetch(false);
+  const g = await discover.probe('green-house', { fetchImpl: f });
+  console.log('OBSERVADO intentos:', calls.length, 'último:', calls[calls.length - 1], '→', g && g.ws);
+  assert.ok(!g || !g.ws.startsWith('ws://'), 'no debe devolver un gateway por ws:// en claro: ' + (g && g.ws));
+});
