@@ -30,6 +30,19 @@ test('control: con «presentaciones», un invitado pone una plantilla sin html',
   } finally { g.close(); }
 });
 
+test('con «presentaciones», un invitado no pone HTML propio (show ni diapositivas con html)', async () => {
+  const g = await s.ws(GUEST);
+  try {
+    await g.wait(m => m.t === 'me');
+    const n = cdp.calls.length;
+    const show = await g.rpc({ t: 'show', html: '<p>hola</p><script>1</script>' });
+    const slides = await g.rpc({ t: 'present', kind: 'slides', data: { slides: [{ html: '<b>x</b>' }] } });
+    const navs = cdp.calls.slice(n).filter(m => m.method === 'Page.navigate').map(m => m.params.url);
+    assert.ok(show.error && slides.error, JSON.stringify({ show, slides, navs }));
+    assert.deepEqual(navs, []);
+  } finally { g.close(); }
+});
+
 test('con «presentaciones», un invitado no pone diapositivas con imágenes de casa o de este equipo', async () => {
   const g = await s.ws(GUEST);
   try {
