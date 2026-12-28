@@ -426,6 +426,10 @@ caducar un dispositivo cierra su WebSocket (4001 / 4002).
   Los WebSocket locales y `/api/*` rechazan además un `Origin` ajeno (otra web, u otro puerto del mismo equipo).
 - **Origen**: la cookie `tvt` solo abre `/ws` con el `Origin` del mando, y `/pair/*` responde 403 a otro `Origin`. Una
   ruta que no se puede leer (`//a:99999/`) recibe 400 o se corta, sin tumbar el servidor.
+- **Nombres**: el mando responde por IP, por un nombre sin dominio o de casa (`.local`, `.lan`, `.home`, `.internal`,
+  `.home.arpa`), por la tailnet (`.ts.net`) y por las direcciones de `TV_PUBLIC_URL` y `TV_ADMIN_URL`; con otro nombre, 421.
+- **Gateway en otro equipo**: escrito sin esquema se busca solo por https (salvo una IP de la tailnet, que ya va
+  cifrada); para http plano hay que escribir `http://`.
 - **Límites de tamaño**: `/api/cmd` 1,2 MB (413 y cierre), `/pair/*` 2 KB, mensajes WS 64 KB, HTML del escenario 1 MB
   (se guardan las 30 últimas páginas), orden `text` 2000 caracteres, pregunta al agente 1000.
 - **Navegación**: `normUrl` solo deja `http(s)`; otros esquemas (`file:`, `javascript:`, `chrome:`…) se rechazan. Quien no
@@ -437,7 +441,8 @@ caducar un dispositivo cierra su WebSocket (4001 / 4002).
   puntero solo acepta los botones del mando.
 - **Lo que ve quien no es admin**: el estado sin query ni `#` en la URL ni título de páginas de cuenta; `links` y
   `clicktext` sin el texto de una página de cuenta y con los enlaces sin query; `idle get` sin ubicación ni horarios;
-  diapositivas con imágenes solo de webs públicas por https. Un dispositivo retirado o caducado deja de tener efecto al
+  diapositivas con imágenes solo de webs públicas por https, y nada de HTML propio en el escenario; ni los avisos
+  guardados (invitados); conectar la cuenta de Spotify (`/spotify/login`) es de admin. Un dispositivo retirado o caducado deja de tener efecto al
   momento, aunque su WebSocket aún no se haya cerrado. El agente, en el turno que abrió un mando, no puede más que ese
   mando; una llamada del gateway que llega fuera de plazo (`deadline_ms`) no se hace.
 - **Cookie** `tvt` del dispositivo: `HttpOnly; SameSite=Lax`.
