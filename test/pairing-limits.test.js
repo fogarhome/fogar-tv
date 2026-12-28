@@ -122,3 +122,30 @@ function domMinimo() { // lo justo del DOM para ejecutar la expresión que manda
   return { fullscreenElement: null, documentElement: root, createElement: el, getElementById: id => find(root, id) };
 }
 
+test('la expresión que manda la tele, ejecutada por la web de delante, no debe dejarle un código con el que otra IP empareje', async () => {
+  const { s, cdp } = await conTele();
+  try {
+    const st = await (await s.post('/pair/start', { name: 'Visita' }, XFF('203.0.113.70'))).json();
+    assert.ok(st.pid, JSON.stringify(st));
+    const { call } = ultimoPintado(cdp);
+    const document = domMinimo();
+    vm.runInNewContext(call.params.expression, { document });
+    const visto = /(\d) (\d) (\d) (\d)/.exec((document.getElementById('__tvpair') || { textContent: '' }).textContent); // lo que lee el JS de la página
+    let r = null;
+    if (visto) r = await s.post('/pair/confirm', { pid: st.pid, code: visto.slice(1).join('') }, XFF('198.51.100.71'));
+    assert.ok(!visto, `la web lee el código del DOM y empareja desde otra IP: ${r && r.status}`);
+  } finally { await s.stop(); await cdp.close(); }
+});
+
+test('el código de emparejar no debe entregarse al mundo principal de una web ajena que está delante en la tele', async () => {
+  // DOM y lo confirma desde fuera: invitado sin estar en casa.
+  const { s, cdp } = await conTele();
+  try {
+    const st = await (await s.post('/pair/start', { name: 'Visita' }, XFF('203.0.113.80'))).json();
+    assert.ok(st.pid, JSON.stringify(st));
+    const { call, code } = ultimoPintado(cdp);
+    const alMundoPrincipal = call.sessionId === 'S-P1' && call.params.contextId === undefined;
+    assert.ok(!(alMundoPrincipal && call.params.expression.includes(code)),
+      `el código ${code} va en claro por Runtime.evaluate a la sesión ${call.sessionId} (https://web-ajena.example/), sin contextId: mundo principal de la web ajena`);
+  } finally { await s.stop(); await cdp.close(); }
+});

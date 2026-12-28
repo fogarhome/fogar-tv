@@ -19,7 +19,7 @@ const codeNorm = c => String(c || '').toUpperCase().replace(/[^0-9A-Z]/g, '');
  * @typedef {{ id: string, name: string, role: import('./permissions').Role, h: string, created: number, seen: number, expires: number | null, gone?: boolean }} Device
  * @typedef {{ isOnline(id: string): boolean, close(id: string, code: number, reason: string): void, pushMe(id: string): void,
  *             adminCount(): number, notifyAdmins(msg: object): void }} Sessions
- * @typedef {{ ready(): boolean, showCode(code: string, name: string): Promise<void> | void, hideCode(): void }} TvScreen
+ * @typedef {{ ready(): boolean, showCode(code: string, name: string): Promise<boolean | void> | boolean | void, hideCode(): void }} TvScreen
  */
 
 /**
@@ -165,7 +165,7 @@ function createAccess({ files, adminUrl, log, sessions, tv, now = Date.now }) {
     const code = String(crypto.randomInt(0, 10000)).padStart(4, '0');
     const pid = crypto.randomBytes(8).toString('hex');
     pairs.set(pid, { code, name, ts: now(), tries: 0, ip });
-    await tv.showCode(code, name);
+    if ((await tv.showCode(code, name)) === false) { pairs.delete(pid); pairClean(); return { error: 'No he podido enseñar el código en la tele. Prueba otra vez.' }; }
     setTimeout(pairClean, PAIR_TTL + 500).unref?.();
     return { pid };
   }

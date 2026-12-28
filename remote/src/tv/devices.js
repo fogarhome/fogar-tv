@@ -121,26 +121,54 @@ function pairInPage(o) {
   const host = document.fullscreenElement || document.documentElement;
   // sin tokens (no se pudieron leer), los valores de Fogar de reserva
   const u = n => `calc(${n} * var(--u, min(calc(100vw / 1920), calc(100vh / 1080))))`;
+  // se pinta desde un mundo aislado y dentro de una sombra cerrada: la web que esté delante no puede leer el código. Todo
+  // el estilo va dentro de la sombra y con !important (gana a la página también en el propio contenedor), con fuentes
+  // genéricas y sin heredar nada de fuera: la página no puede cambiar la letra de las cifras ni esconderlas para medirlas
   const b = document.createElement('div'); b.id = '__tvpair';
-  b.style.cssText = (o.tok || '') + ';position:fixed;inset:0;z-index:2147483647;display:grid;place-items:center;background:rgba(11,16,18,.78);' +
-    'font-family:var(--tv-letra-texto, system-ui, sans-serif);color:var(--tv-text, #d6cfc5);text-align:center;-webkit-font-smoothing:antialiased';
-  const c = document.createElement('div');
-  c.style.cssText = `background:var(--tv-surface, #1a2325);border-radius:${u(32)};padding:${u(44)} ${u(64)};box-shadow:var(--tv-shadow-float, 0 24px 48px -24px rgba(0,0,0,.6))`;
-  const k = document.createElement('div'); k.textContent = 'Nuevo mando'; k.style.cssText = `font-size:${u(30)};letter-spacing:.18em;text-transform:uppercase;color:var(--tv-accent, #d6cfc5);font-weight:500`;
-  const n = document.createElement('div'); n.textContent = o.name + ' quiere conectarse'; n.style.cssText = `font-size:${u(30)};margin-top:${u(10)};color:var(--tv-text-soft, #a3acb3)`;
-  const d = document.createElement('div'); d.textContent = o.code.split('').join(' '); d.style.cssText = `font-size:${u(120)};font-weight:500;letter-spacing:.06em;margin:${u(22)} 0 ${u(6)};font-variant-numeric:tabular-nums`;
-  const h = document.createElement('div'); h.textContent = 'Escribe este código en el mando'; h.style.cssText = `font-size:${u(30)};color:var(--tv-text-soft, #a3acb3)`;
-  c.append(k, n, d, h); b.appendChild(c); host.appendChild(b);
+  const root = b.attachShadow({ mode: 'closed' });
+  b.style.cssText = o.tok || '';
+  const st = document.createElement('style');
+  st.textContent = `:host{all:initial!important;position:fixed!important;inset:0!important;z-index:2147483647!important;display:grid!important;
+place-items:center!important;background:rgba(11,16,18,.78)!important;opacity:1!important;visibility:visible!important;overflow:hidden!important;
+pointer-events:auto!important;transform:none!important;filter:none!important;contain:strict!important}
+div{all:initial!important;display:block!important;font-family:system-ui,sans-serif!important;text-align:center!important;-webkit-font-smoothing:antialiased!important}
+.c{background:var(--tv-surface, #1a2325)!important;border-radius:${u(32)}!important;padding:${u(44)} ${u(64)}!important;box-shadow:var(--tv-shadow-float, 0 24px 48px -24px rgba(0,0,0,.6))!important}
+.k{font-size:${u(30)}!important;letter-spacing:.18em!important;text-transform:uppercase!important;color:var(--tv-accent, #d6cfc5)!important;font-weight:500!important}
+.n{font-size:${u(30)}!important;margin-top:${u(10)}!important;color:var(--tv-text-soft, #a3acb3)!important}
+.d{font-size:${u(120)}!important;font-weight:500!important;letter-spacing:.06em!important;margin:${u(22)} 0 ${u(6)}!important;font-variant-numeric:tabular-nums!important;color:var(--tv-text, #d6cfc5)!important}
+.h{font-size:${u(30)}!important;color:var(--tv-text-soft, #a3acb3)!important}`;
+  const el = (/** @type {string} */ cls, /** @type {string} */ text) => { const e = document.createElement('div'); e.className = cls; e.textContent = text; return e; };
+  const c = document.createElement('div'); c.className = 'c';
+  c.append(el('k', 'Nuevo mando'), el('n', o.name + ' quiere conectarse'), el('d', o.code.split('').join(' ')), el('h', 'Escribe este código en el mando'));
+  root.append(st, c); host.appendChild(b);
   b.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220 });
 }
-/** @param {{ ready: boolean, session: string | null, call: Function }} cdp @param {() => string} [tok] los tokens de la tele */
+/** @param {{ ready: boolean, session: string | null, targetId: string | null, worlds: Map<string, number>, call: Function }} cdp @param {() => string} [tok] los tokens de la tele */
 function createPairScreen(cdp, tok = () => '') {
+  /** En el mundo aislado de la tele de la pestaña de delante: false si no se pudo. @param {any} o */
+  const paint = async o => {
+    try {
+      const contextId = await tvWorld(cdp);
+      const r = await cdp.call('Runtime.evaluate', { expression: `(${pairInPage})(${JSON.stringify(o)})`, contextId });
+      return !(r && r.exceptionDetails);
+    } catch { return false; }
+  };
   return {
     ready: () => !!(cdp.ready && cdp.session),
-    showCode: (code, name) => cdp.call('Runtime.evaluate', { expression: `(${pairInPage})(${JSON.stringify({ code, name, tok: tok() })})` }).catch(() => {}),
-    hideCode: () => { cdp.call('Runtime.evaluate', { expression: `(${pairInPage})(null)` }).catch(() => {}); },
+    showCode: (code, name) => paint({ code, name, tok: tok() }),
+    hideCode: () => { paint(null); },
   };
 }
+/** El contexto del mundo aislado «tv» del marco principal (el mismo que el aviso de foco); lo crea si aún no está.
+ *  @param {{ call: Function, worlds: Map<string, number>, targetId: string | null, session: string | null }} cdp */
+async function tvWorld(cdp) {
+  const known = cdp.worlds.get('tv');
+  if (known) return known;
+  const sid = cdp.session;
+  const w = await cdp.call('Page.createIsolatedWorld', { frameId: cdp.targetId, worldName: 'tv' });
+  if (cdp.session === sid) cdp.worlds.set('tv', w.executionContextId);
+  return w.executionContextId;
+}
 
-module.exports = { createPointer, createAudio, createPairScreen, PAGE_PROBE, parseProbe, parsePlayback, createPlaybackWatch,
+module.exports = { createPointer, createAudio, createPairScreen, tvWorld, PAGE_PROBE, parseProbe, parsePlayback, createPlaybackWatch,
   PLAYBACK_MIN_AREA, PLAYBACK_MIN_READY, PLAYBACK_MIN_ADVANCE_S, PLAYBACK_DWELL_MS, RE_PTR, pairInPage, pointerScript: root => path.join(root, 'pointer.py') };
