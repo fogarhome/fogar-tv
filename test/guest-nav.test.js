@@ -78,3 +78,13 @@ test('control: si quien llevó el navegador fue un admin, una página de casa se
   a.close();
 });
 
+test('tras una orden de un invitado, la página a la que se llega no debe ser de casa (redirección o enlace)', async () => {
+  const g = await s.ws(guestTok);
+  await g.wait(m => m.t === 'me');
+  assert.equal((await g.rpc({ t: 'nav', url: 'https://example.org/' })).ok, 1, 'control: la web pública se abre');
+  const n = cdp.calls.length;
+  pagina('http://127.0.0.1:9222/json/list');   // la web pública redirige a la tele misma
+  assert.equal(await vueltaAlInicio(n, 1500), true, 'la tele se queda en una dirección interna tras la orden de un invitado');
+  g.close();
+});
+

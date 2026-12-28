@@ -19,6 +19,7 @@ const { createAccess } = require('./src/auth/access');
 const createAccessCommands = require('./src/auth/commands');
 const { GATEWAY_DEV, GATEWAY_ADMIN_DEV, permMeet } = require('./src/auth/permissions');
 const createPairRoutes = require('./src/auth/pair-http');
+const { publicHost, publicUrlError } = require('./src/auth/redact');
 const { createCdp } = require('./src/tv/cdp');
 const { createPointer, createAudio, createPairScreen } = require('./src/tv/devices');
 const { readTokens } = require('./src/tv/tokens');
@@ -108,8 +109,9 @@ cdp = createCdp({ port: CDP_PORT, log, hooks: {
       idle.onNav(t.url); pagePoll.reset(); talkView.reset();
       if (/^https?:\/\//.test(t.url) && !t.url.startsWith(SELF + '/') && !createNetflix.isNetflix(t.url)) { // Netflix lo apunta su propio gancho (src 'netflix'); aquí no, o saldría doble: solo la web de fuera, no nuestras pantallas
         let host = '', url = t.url; try { const u = new URL(t.url); host = u.hostname; u.hash = ''; url = u.href; } catch {} // sin #fragmento: ahí van los tokens OAuth
-        logUse({ src: 'web', title: t.title || host, url });
+        if (publicHost(host)) logUse({ src: 'web', title: t.title || host, url }); // las direcciones de casa no van a Recientes
       }
+      if (!steerAdmin) guardPage(t.url);
     }
     broadcast();
     spotify.page.changed(t.url); // al cambiar de página dentro de Spotify (o llegar a él) se repasa el retoque
@@ -202,6 +204,21 @@ const youtube = createYoutube({ cdp, nav: u => control.nav(u), key: k => keyboar
     await pause(900);   // con menos no llega a verse en el reposo (probado en la tele: con 400 ms salió ya sobre YouTube)
   } });
 // tv_open / tv_open_app con `layout`: Fogar elige el formato de la conversación para la página que abre. Abrir la misma
+// quién llevó el navegador la última vez. Si no fue un admin, la página a la que se llega (tras una redirección, un enlace o
+// «atrás») se repasa como la orden nav: una dirección de casa o de este equipo vuelve a la pantalla de inicio
+const STEER = new Set(['nav', 'click', 'clicktext', 'back', 'forward', 'key', 'text', 'field']);
+let steerAdmin = true;
+/** @param {string} url */
+const ownPage = url => url.startsWith(SELF + '/') || url === CFG.HOME_URL || (() => { try { return new URL(url).origin === new URL(CFG.HOME_URL).origin; } catch { return false; } })();
+/** @param {string} url */
+async function guardPage(url) {
+  if (!/^https?:\/\//i.test(url) || ownPage(url)) return;
+  if ((await publicUrlError(url).catch(() => undefined)) !== 'not_allowed' || steerAdmin || state.url !== url) return;
+  log.warn('[nav] dirección no pública tras una orden sin permiso de admin: vuelta al inicio');
+  control.nav(CFG.HOME_URL).catch(() => {});
+}
+/** Recientes: solo webs públicas. @param {string} url */
+const webRecent = url => { try { return publicHost(new URL(url).hostname); } catch { return false; } };
 // URL (o recargar) es un documento nuevo sin cambio de URL: onPage no lo ve y se avisa desde aquí
 const control = createControl({ cdp, state, broadcast, key: keyboard.key, audio, cfg: CFG, leaveStage: () => stage.leave(), netflix,
   onLayout: (url, layout) => talkView.agentLayout(layout, url), onNavigate: () => talkView.navigating(), onReload: () => { pagePoll.reset(); talkView.reset(); } });
@@ -212,7 +229,7 @@ const idle = createIdle({
   // Recientes (A3): del registro de uso; se vuelve por el camino de siempre (Netflix retoma el minuto)
   recents: () => usage.recents(), forget: key => usage.forget(key),
   onRecent: r => (r.src === 'netflix' ? netflix.play({ id: r.url.split('/watch/')[1], title: r.title })
-    : r.src === 'spotify' ? spotify.spotify({ a: 'uri', uri: r.url }) : control.nav(r.url)),
+    : r.src === 'spotify' ? spotify.spotify({ a: 'uri', uri: r.url }) : webRecent(r.url) ? control.nav(r.url) : { error: 'Esa dirección no se puede abrir desde aquí' }),
   stageKind: () => stage.stage.kind, onAmbient: () => broadcast(), unseen, log: log.info,
   // OK en el inicio (A2): la tarjeta de Netflix retoma esa serie; la de Spotify (o «ahora suena») pausa o reanuda
   onFocusOk: (src, b) => (src === 'netflix' ? netflix.play({ id: String(b.items[0].id), title: b.items[0].title })
@@ -318,6 +335,7 @@ async function run(m, sock, ctx = {}) {
   if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
   const dev = sock ? devOf(sock) : ctx.dev || null;
   if (sock && sock.devId && (!dev || dev.gone)) return { error: 'acceso retirado' };
+  if (STEER.has(m.t)) steerAdmin = !!(ctx.perms || acc.permsOf(dev)).admin;
   return commands.dispatch(m, { dev, ws: sock, quiet: !!ctx.quiet, perms: ctx.perms || null, asker: ctx.asker || null });
 }
 
@@ -344,7 +362,9 @@ const onUpgrade = ws.wire({
   onBinary: talk.onBinary,
   onClose: talk.onClose,
   onLine(s, sock) {                                  // el puntero real y el scroll, como el teclado, piden «abrir webs»
-    if (!acc.permsOf(devOf(sock)).web) return;
+    const P = acc.permsOf(devOf(sock));
+    if (!P.web) return;
+    steerAdmin = !!P.admin;
     idle.touch();
     if (s.charCodeAt(0) === 119) pagePoll.soon();  // "w": scroll desde el mando, el carril se sondea más a menudo
     pointer.line(s);                                 // "m dx dy", "w dx dy", "c 1", "b 1 1"...

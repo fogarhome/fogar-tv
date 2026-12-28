@@ -4,6 +4,7 @@
 // páginas de cuenta, URLs con tokens, ajustes del reposo con la casa dentro y direcciones que no son webs públicas.
 const net = require('node:net');
 const dns = require('node:dns');
+const os = require('node:os');
 
 // páginas de cuenta y correo: su texto (y su URL) es de la persona con la sesión abierta, no de quien pregunte en el salón.
 // Navegar, buscar y reproducir en Netflix, Spotify o YouTube sigue igual; esto solo tapa leerlas (tv_links, tv_state)
@@ -45,6 +46,12 @@ const PRIVATE = new net.BlockList();
 for (const [a, n] of /** @type {[string, number][]} */ ([['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16],
   ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 3]])) PRIVATE.addSubnet(a, n, 'ipv4');
 for (const [a, n] of /** @type {[string, number][]} */ ([['::', 128], ['::1', 128], ['64:ff9b::', 96], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['2002::', 16]])) PRIVATE.addSubnet(a, n, 'ipv6');
+// y las direcciones de este equipo que sí son públicas (una v6 global, con su /64: la red de casa)
+for (const a of Object.values(os.networkInterfaces()).flat()) {
+  if (!a || a.internal) continue;
+  if (a.family === 'IPv6' && !PRIVATE.check(a.address, 'ipv6')) PRIVATE.addSubnet(a.address, 64, 'ipv6');
+  else if (a.family === 'IPv4' && !PRIVATE.check(a.address, 'ipv4')) PRIVATE.addAddress(a.address, 'ipv4');
+}
 const LOCAL_NAME = /(^|\.)(localhost|local|lan|internal|home\.arpa)$/;
 /** El nombre (ya normalizado por URL) es de fuera de casa. @param {string} host */
 function publicHost(host) {
