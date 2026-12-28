@@ -35,10 +35,9 @@ module.exports = function createPairRoutes({ acc, limiter, adminOnline, tvReady 
       return json(res, 200, { ok: true, role: d.role, name: d.name, expires: d.expires || null }, setCookie(t, d.expires));
     }
     if (p === '/pair/admin') { // canjear un código de admin, o el token maestro, por un dispositivo admin propio
-      const cur = (typeof b.cur === 'string' && b.cur) || cookieTok(req);
       let r;
-      if (acc.isMaster(b.t) || (!b.code && acc.isMaster(cur))) r = acc.admin.device(b.name, cur); // también el maestro que una versión anterior dejó en la cookie
-      else if (b.code) r = acc.admin.claim(b.code, b.name, cur);
+      if (acc.isMaster(b.t) || (!b.code && acc.isMaster(cookieTok(req)))) r = acc.admin.device(b.name); // también el maestro que una versión anterior dejó en la cookie
+      else if (b.code) r = acc.admin.claim(b.code, b.name);
       else r = { error: 'Falta el código' };
       if (r.error) fail(ip);
       return json(res, r.error ? 403 : 200, r, r.token ? setCookie(r.token, r.expires) : {});

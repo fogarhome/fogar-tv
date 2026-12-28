@@ -75,7 +75,7 @@ export const admin = {
       const r = await adminGo($('#clCode').value, state.me && state.me.name);
       if (!r.token) return pill(r.error || 'Error');
       $('#clCode').value = ''; pill('Ya eres administrador');
-      reconnect(); // reconecta con el token (el mismo si se ha ascendido este dispositivo)
+      reconnect(); // con el token del dispositivo admin nuevo
     });
     $('#alGo').addEventListener('click', async () => {
       buzz(8);

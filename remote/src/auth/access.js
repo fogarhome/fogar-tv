@@ -192,28 +192,26 @@ function createAccess({ files, adminUrl, log, sessions, tv, now = Date.now }) {
   const pendingAsks = () => [...pairs].filter(([, v]) => v.ask && !v.result && !v.denied).map(([pid, v]) => ({ pid, name: v.name }));
 
   // ── enlace o código de admin: un solo uso, caduca en 10 min; así el token maestro no llega nunca al móvil
-  const adminCodes = new Map(); // sha(código) -> caducidad
-  function adminLink() {
-    for (const [k, exp] of adminCodes) if (now() > exp) adminCodes.delete(k);
+  const adminCodes = new Map(); // sha(código) -> { exp: caducidad, by: id del admin que lo creó (null: el maestro) }
+  /** @param {string | null} [by] */
+  function adminLink(by = null) {
+    for (const [k, v] of adminCodes) if (now() > v.exp) adminCodes.delete(k);
     if (adminCodes.size >= 8) return { error: 'Hay demasiados enlaces sin usar; espera unos minutos' };
     let c = ''; for (const x of crypto.randomBytes(10)) c += CODE_ABC[x & 31];
     const expires = now() + ADMIN_TTL;
-    adminCodes.set(sha(c), expires);
+    adminCodes.set(sha(c), { exp: expires, by });
     const code = c.slice(0, 5) + '-' + c.slice(5);
     return { ok: 1, code, url: adminUrl + '/#admin=' + code, expires, minutes: ADMIN_TTL / 60_000 };
   }
-  function adminDevice(name, cur) {
-    const d = tokenDev(cur);
-    if (!d) return newDevice(cleanName(name) || 'Admin', 'admin');
-    d.role = 'admin'; d.expires = null; devSave(); sessions.pushMe(d.id);
-    log.info('dispositivo ascendido a admin:', d.name);
-    return { token: cur, id: d.id, role: 'admin', expires: null };
-  }
-  function adminClaim(code, name, cur) { // cur: token que ya tiene este navegador; si es de un dispositivo, se asciende ese
-    const h = sha(codeNorm(code)), exp = adminCodes.get(h);
-    if (!exp || now() > exp) { adminCodes.delete(h); return { error: 'El código no vale o ha caducado. Pide otro.' }; }
+  // siempre un dispositivo nuevo con su token: el que ya traía el navegador (cur o la cookie) puede conocerlo otro
+  const adminDevice = name => newDevice(cleanName(name) || 'Admin', 'admin');
+  function adminClaim(code, name) {
+    const h = sha(codeNorm(code)), v = adminCodes.get(h);
     adminCodes.delete(h);
-    return adminDevice(name, cur);
+    // un enlace sin usar deja de valer si quien lo creó ya no es admin (retirado, caducado o bajado de rol)
+    const by = v && v.by ? byId(v.by) : null;
+    if (!v || now() > v.exp || (v.by && (!by || by.role !== 'admin' || (by.expires && now() > by.expires)))) return { error: 'El código no vale o ha caducado. Pide otro.' };
+    return adminDevice(name);
   }
 
   let timer = null;

@@ -19,7 +19,7 @@ export async function settle() { // antes de conectar: canjea el código de admi
   const saved = persist.get('token', '');
   if (state.token && saved && saved !== state.token && !(await post('/pair/me', { t: state.token })).ok) state.token = saved;
   if (state.adminCode) {
-    const r = await post('/pair/admin', { code: state.adminCode, name: persist.get('pname', '') || uaName(), cur: state.token });
+    const r = await post('/pair/admin', { code: state.adminCode, name: persist.get('pname', '') || uaName() });
     if (r.token) { useToken(r); setTimeout(() => pill('Ya eres administrador'), 600); return; }
     state.pairNote = r.error || 'No se pudo usar el enlace de administrador';
   }
@@ -75,7 +75,7 @@ async function pairGo() {
 }
 /* código de administrador (de un solo uso): lo da el agente, `node remote/admin-link.js` o otro admin */
 export async function adminGo(code, name) {
-  const r = await post('/pair/admin', { code, name, cur: state.token });
+  const r = await post('/pair/admin', { code, name });
   if (r.token) { useToken(r); return r; }
   return r;
 }
