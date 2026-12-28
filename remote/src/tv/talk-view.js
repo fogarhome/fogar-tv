@@ -281,6 +281,7 @@ function createTalkView({ cdp, pub, batchMs = 100, log = () => {}, context, onAs
   contentHosts = CONTENT_HOSTS }) {
   /** Turnos ya cerrados (el panel enseña el último). @type {Turn[]} */
   let history = [];
+  let closed = false;
   let seq = 0;
   let cur = newTurn(++seq);
   /** @type {'island' | 'panel'} */
@@ -445,6 +446,7 @@ function createTalkView({ cdp, pub, batchMs = 100, log = () => {}, context, onAs
   }
   function hide() {
     hideT = null;
+    closed = true;                                      // la capa se cerró: el turno siguiente empieza sin los anteriores
     clearTimeout(batchT); batchT = null;
     clearTimeout(morphT); morphT = null;
     const was = painted && shown;
@@ -461,7 +463,9 @@ function createTalkView({ cdp, pub, batchMs = 100, log = () => {}, context, onAs
     clearTimeout(morphT); morphT = null;
     morphed = false; awaiting = false; waited = false; opening = new Set(); openMark = -1; navOpened = false;
     settleTools(cur);                                   // interrumpido sin done: lo archivado no gira
-    if (said(cur)) history = [...history, cur].slice(-KEEP_TURNS); // un turno cancelado sin nada no se guarda
+    if (closed) history = [];                           // tras cerrarse, lo anterior (quizá de otra persona) no vuelve a la página
+    else if (said(cur)) history = [...history, cur].slice(-KEEP_TURNS); // un turno cancelado sin nada no se guarda
+    closed = false;
     cur = newTurn(++seq);
     spoken = null;                                      // la de la respuesta anterior ya no vale
     mode = m === 'island' ? 'island' : 'panel';
