@@ -90,7 +90,7 @@ cdp = createCdp({ port: CDP_PORT, log, hooks: {
   onActivating() { keyboard.focusSet(null); },
   onAttached(t, from) {
     if (t && t.url !== state.url) idle.onNav(t.url); // otra pestaña delante (Netflix o la de siempre): la isla y el ambiente se repasan
-    if (t) { state.title = t.title; state.url = t.url; }
+    if (t) { state.title = t.title; state.url = t.url; if (!steerAdmin) guardPage(t.url); } // también una pestaña nueva que abrió la web
     pagePoll.reset(); // otra pestaña: la reproducción se mide desde cero…
     // …y la conversación se vuelve a inyectar en ella: con la capa a la vista, ya, tal como se ve en la que se deja (`from`,
     // desde cdp.show, que espera a que esté pintada antes de traer la pestaña al frente)
@@ -203,13 +203,19 @@ const youtube = createYoutube({ cdp, nav: u => control.nav(u), key: k => keyboar
     setTimeout(() => talkView.mediaState('press'), 650).unref?.();
     await pause(900);   // con menos no llega a verse en el reposo (probado en la tele: con 400 ms salió ya sobre YouTube)
   } });
-// tv_open / tv_open_app con `layout`: Fogar elige el formato de la conversación para la página que abre. Abrir la misma
-// quién llevó el navegador la última vez. Si no fue un admin, la página a la que se llega (tras una redirección, un enlace o
-// «atrás») se repasa como la orden nav: una dirección de casa o de este equipo vuelve a la pantalla de inicio
+// ¿quién llevó el navegador? Desde que quien no es admin lo toca (una orden, el puntero, un reciente), la página a la que se
+// llega (tras una redirección, un enlace, «atrás» o una pestaña nueva) se repasa como la orden nav: una dirección de casa o
+// de este equipo vuelve a la pantalla de inicio. Solo lo levanta un admin abriendo una dirección (nav), no un gesto suyo
+// sobre una web que quizá dejó otro
 const STEER = new Set(['nav', 'click', 'clicktext', 'back', 'forward', 'key', 'text', 'field']);
-let steerAdmin = true;
+let steerAdmin = false;
+/** @param {any} m @param {any} P */
+function steered(m, P) {
+  if (P.admin) { if (m.t === 'nav' || m.t === 'home') steerAdmin = true; return; }
+  if (STEER.has(m.t) || (m.t === 'idle' && (m.op === 'recent' || m.op === 'focus'))) steerAdmin = false;
+}
 /** @param {string} url */
-const ownPage = url => url.startsWith(SELF + '/') || url === CFG.HOME_URL || (() => { try { return new URL(url).origin === new URL(CFG.HOME_URL).origin; } catch { return false; } })();
+const ownPage = url => url.startsWith(SELF + '/') || url === CFG.HOME_URL;
 /** @param {string} url */
 async function guardPage(url) {
   if (!/^https?:\/\//i.test(url) || ownPage(url)) return;
@@ -219,6 +225,7 @@ async function guardPage(url) {
 }
 /** Recientes: solo webs públicas. @param {string} url */
 const webRecent = url => { try { return publicHost(new URL(url).hostname); } catch { return false; } };
+// tv_open / tv_open_app con `layout`: Fogar elige el formato de la conversación para la página que abre. Abrir la misma
 // URL (o recargar) es un documento nuevo sin cambio de URL: onPage no lo ve y se avisa desde aquí
 const control = createControl({ cdp, state, broadcast, key: keyboard.key, audio, cfg: CFG, leaveStage: () => stage.leave(), netflix,
   onLayout: (url, layout) => talkView.agentLayout(layout, url), onNavigate: () => talkView.navigating(), onReload: () => { pagePoll.reset(); talkView.reset(); } });
@@ -335,7 +342,7 @@ async function run(m, sock, ctx = {}) {
   if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
   const dev = sock ? devOf(sock) : ctx.dev || null;
   if (sock && sock.devId && (!dev || dev.gone)) return { error: 'acceso retirado' };
-  if (STEER.has(m.t)) steerAdmin = !!(ctx.perms || acc.permsOf(dev)).admin;
+  steered(m, ctx.perms || acc.permsOf(dev));
   return commands.dispatch(m, { dev, ws: sock, quiet: !!ctx.quiet, perms: ctx.perms || null, asker: ctx.asker || null });
 }
 
@@ -364,7 +371,8 @@ const onUpgrade = ws.wire({
   onLine(s, sock) {                                  // el puntero real y el scroll, como el teclado, piden «abrir webs»
     const P = acc.permsOf(devOf(sock));
     if (!P.web) return;
-    steerAdmin = !!P.admin;
+    if (!P.admin) steerAdmin = false;
+    if (/^[cb] /.test(s) && !/^[cb] [123]( [01])?$/.test(s.trim())) return;   // solo los botones del mando (1 y 3; 2 se deja)
     idle.touch();
     if (s.charCodeAt(0) === 119) pagePoll.soon();  // "w": scroll desde el mando, el carril se sondea más a menudo
     pointer.line(s);                                 // "m dx dy", "w dx dy", "c 1", "b 1 1"...

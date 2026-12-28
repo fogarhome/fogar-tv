@@ -88,3 +88,16 @@ test('tras una orden de un invitado, la página a la que se llega no debe ser de
   g.close();
 });
 
+test('después de que un invitado toque la tele, un gesto del admin no debe apagar la repasada de la página', async () => {
+  const g = await s.ws(guestTok);
+  await g.wait(m => m.t === 'me');
+  assert.equal((await g.rpc({ t: 'nav', url: 'https://example.org/' })).ok, 1);
+  const a = await s.ws(s.token);
+  await a.wait(m => m.t === 'me');
+  a.raw.send('m 3 4');                       // el admin mueve el puntero sobre la web que dejó el invitado
+  await new Promise(res => setTimeout(res, 200));
+  const n = cdp.calls.length;
+  pagina('http://192.168.1.1/');             // la web reacciona al gesto y salta a la red de casa
+  assert.equal(await vueltaAlInicio(n, 1500), true, 'la página de casa se queda tras el gesto del admin');
+  a.close(); g.close();
+});

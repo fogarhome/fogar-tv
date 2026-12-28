@@ -15,7 +15,7 @@ const AGENT_PASS = on => `window.TVAgent&&window.TVAgent.pass&&window.TVAgent.pa
  * @param {{
  *   cdp: { call: Function }, state: any, broadcast: () => void, key: (k: string) => any,
  *   audio: { read: Function, toggleMute: Function, step: Function, set: Function },
- *   cfg: { HOME_URL: string, SELF: string }, leaveStage: () => void,
+ *   cfg: { HOME_URL: string, SELF: string, PUBLIC_URL?: string }, leaveStage: () => void,
  *   onLayout?: (url: string, layout: string) => void, onReload?: () => void, onNavigate?: () => void,
  *   netflix?: { isNetflix: (u: string) => boolean, open: (m: { url: string }) => Promise<any>, leave: () => Promise<void> },
  * }} deps   netflix: Netflix va en su propia pestaña (src/features/netflix.js); el resto de webs, en la de siempre
@@ -26,6 +26,8 @@ const AGENT_PASS = on => `window.TVAgent&&window.TVAgent.pass&&window.TVAgent.pa
  */
 module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg, leaveStage, onLayout = () => {}, onReload = () => {}, onNavigate = () => {}, netflix }) {
   const { HOME_URL, SELF } = cfg;
+  // la dirección pública del mando (Tailscale Serve/Funnel) también es este equipo
+  const selfHosts = new Set([SELF, cfg.PUBLIC_URL].filter(Boolean).map(u => { try { return new URL(String(u)).hostname.toLowerCase(); } catch { return ''; } }).filter(Boolean));
   function normUrl(s) {
     s = s.trim();
     if (!s || s.length > 2000) return null;
@@ -173,7 +175,7 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
     // quien no es admin, solo webs públicas (la misma regla que tv_open del agente, que ya la pasó en su herramienta)
     { t: 'nav', perm: 'web', run: async (m, ctx) => {
       const u = normUrl(String(m.url || ''));
-      if (u && u !== HOME_URL && !ctx.P.admin && !isGateway(ctx.dev) && (await publicUrlError(u))) return { error: 'Esa dirección no se puede abrir desde aquí' };
+      if (u && u !== HOME_URL && !ctx.P.admin && !isGateway(ctx.dev) && (await publicUrlError(u, { selfHosts }))) return { error: 'Esa dirección no se puede abrir desde aquí' };
       return nav(m.url, m.layout);
     } },
     // quien no es admin no lee una página de cuenta, y los enlaces le llegan sin query ni `#` (como tv_links del agente)
