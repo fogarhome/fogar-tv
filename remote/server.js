@@ -353,7 +353,8 @@ const handler = createHttp({
   routes: [
     ...createApiRoutes({ limiter, auth: acc, run, stateFor, stage, agentBusy: () => talk.busy() || talk.speaking() }),
     ...createPairRoutes({ acc, limiter, adminOnline: () => sessions.adminSockets().length > 0, tvReady: tvPair.ready }),
-    ...spotify.httpRoutes({ ...limiter, okToken: acc.okToken }),
+    // conectar (o cambiar) la cuenta de Spotify de la tele: solo un admin
+    ...spotify.httpRoutes({ ...limiter, okToken: t => !!acc.okToken(t) && !!acc.permsOf(acc.tokenDev(t) || (acc.isMaster(t) ? null : /** @type {any} */ ({ role: 'guest' }))).admin }),
     manifestRoute(statics, acc.tokenDev),
     ...stage.routes,
     ...idle.routes,

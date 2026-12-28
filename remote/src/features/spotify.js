@@ -25,7 +25,7 @@ const LIB_URI = /^(liked$|spotify:collection|spotify:user:)/;
 module.exports = function createSpotify({ cdp, cfg, log, clients, idle, tvAudio = null }) {
   const CFG = cfg;
   // Spotify: spotifyd (SP_DEVICE) es el dispositivo Spotify Connect; se controla con la API web de Spotify (app propia, PKCE).
-  // Los tokens se guardan en ./spotify.json (0600). Conexión: abrir /spotify/login?t=TOKEN desde cualquier dispositivo de la red.
+  // Los tokens se guardan en ./spotify.json (0600). Conexión: abrir /spotify/login?t=TOKEN desde el mando de un admin.
   const SP_FILE = CFG.FILES.spotify;
   const { SP_DEVICE, PUBLIC_URL, DEBUG } = CFG;
   const SP_SCOPE = 'user-read-playback-state user-modify-playback-state user-read-currently-playing ' +
@@ -361,7 +361,7 @@ module.exports = function createSpotify({ cdp, cfg, log, clients, idle, tvAudio 
   ];
 
   /**
-   * Rutas HTTP para conectar la cuenta: /spotify/login?t=TOKEN (cualquier dispositivo de la red con token) lleva a
+   * Rutas HTTP para conectar la cuenta: /spotify/login?t=TOKEN (el token de un admin) lleva a
    * Spotify, y /spotify/callback vuelve de allí (se valida con `state`).
    * @param {{ blocked: (ip: string) => boolean, fail: (ip: string) => void, okToken: (t: any) => boolean }} auth
    */

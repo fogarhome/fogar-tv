@@ -187,6 +187,22 @@ test('un invitado no debe poder dar por vistos (borrar) los avisos de la casa', 
   assert.equal(left, 1, 'avisos que le quedan al admin tras el «seen» del invitado (respuesta al invitado: ' + JSON.stringify(r) + ')');
 });
 
+test('control: /spotify/login con un token falso da 401', async () => {
+  const r = await s.get('/spotify/login?t=' + 'f'.repeat(32), { redirect: 'manual' });
+  assert.equal(r.status, 401);
+});
+test('/spotify/login con el token de un invitado debe negarse y no dejar cambiar la cuenta de Spotify del dueño', async () => {
+  const r = await s.get('/spotify/login?t=' + GUEST, { redirect: 'manual' });
+  const loc = r.headers.get('location') || '';
+  let refreshAfter = null;
+  if (r.status === 302) {
+    const st = new URL(loc).searchParams.get('state');
+    await (await s.get('/spotify/callback?state=' + encodeURIComponent(st) + '&code=CODIGO-DE-OTRA-CUENTA')).text();
+    refreshAfter = JSON.parse(fs.readFileSync(path.join(s.state, 'spotify.json'), 'utf8')).refresh;
+  }
+  assert.deepEqual({ negado: r.status === 401 || r.status === 403, refresh: refreshAfter }, { negado: true, refresh: null }, `login del invitado (${r.status}) y refresh guardado después`);
+});
+
 test('una ráfaga de «subir volumen» de un invitado por /ws no debe pasar de su volumen máximo (30 %)', async () => {
   const g = await s.ws(GUEST);
   try {

@@ -55,7 +55,7 @@ const spVolHide = () => hide('.spVol', !!state.lastState?.tv);
 function spPaint(n) {
   sp.now = n; sp.recv = Date.now();
   const S = $('#spS');
-  $('#spLogin').hidden = !(n && n.needsLogin);
+  $('#spLogin').hidden = !(n && n.needsLogin && state.me && state.me.role === 'admin');   // conectar la cuenta es de admin
   $('#spLoginA').href = '/spotify/login?t=' + encodeURIComponent(state.token);
   spVolHide(); spLights(n); spText(n);
   S.classList.toggle('playing', !!(n && !n.empty && n.playing));
