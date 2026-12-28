@@ -8,10 +8,9 @@
 //   sintéticas;
 // - sin la ola del reposo ni el recogerse en la F (son del reposo, fase 3), así que en reposo la línea se queda quieta y
 //   quien la pinta puede parar su bucle (settled()).
-// Coordenadas: un lienzo de 1000 × 420 (la palabra ocupa unos 800 × 372 en el centro). Solo createElementNS (Trusted Types).
+// Coordenadas: un lienzo de 1000 × 420 (la palabra ocupa unos 800 × 372 en el centro). Sin DOM al calcular la palabra (Trusted Types).
 (function () {
   if (globalThis.FogarLineaViva) return;
-  const SVGNS = 'http://www.w3.org/2000/svg';
   const W = 1000, H = 420, N = 600, STROKE = 4.4, TIP = 0.8;
   const SL = Math.tan(7 * Math.PI / 180);
   const nx = c => x => +(c + (x - c) * 0.92).toFixed(2);
@@ -36,10 +35,24 @@
   const ss = b => b * b * (3 - 2 * b);
   const hann = s => Math.sin(Math.PI * s) ** 2;
   const slant = ([x, y]) => [x + SL * (250 - y), y];
+  // un trazo «M x y C … C …» muestreado a pasos iguales de longitud, sin DOM: cada curva se tabula en FINE tramos (su
+  // longitud acumulada) y cada punto se evalúa en la curva con el t interpolado en esa tabla. getPointAtLength hacía lo
+  // mismo pero recorría el trazo desde el principio en cada llamada (cuadrático: ~0,5 s por página, más con CPU lenta)
+  const FINE = 96;
   function sampleD(d, tf) {
-    const p = document.createElementNS(SVGNS, 'path'); p.setAttribute('d', d);
-    const L = p.getTotalLength(), n = Math.max(2, Math.ceil(L * (tf ? K_F : 1) / 0.5)), out = [];
-    for (let i = 0; i <= n; i++) { const q = p.getPointAtLength(L * i / n); out.push(tf ? [FTX(q.x), FTY(q.y)] : [q.x, q.y]); }
+    const v = d.replace(/[MC]/g, ' ').trim().split(/\s+/).map(Number), cs = [];   // M x0 y0, luego 6 números por curva
+    for (let k = 2; k + 5 < v.length; k += 6) cs.push(v.slice(k - 2, k + 6));       // [x0 y0 c1x c1y c2x c2y x y]
+    const at = (c, t) => { const u = 1 - t, a = u * u * u, b = 3 * u * u * t, e = 3 * u * t * t, f = t * t * t;
+      return [a * c[0] + b * c[2] + e * c[4] + f * c[6], a * c[1] + b * c[3] + e * c[5] + f * c[7]]; };
+    const cum = [0], ref = [[0, 0]]; let L = 0;
+    cs.forEach((c, ci) => { let q = at(c, 0); for (let s = 1; s <= FINE; s++) { const r = at(c, s / FINE); L += Math.hypot(r[0] - q[0], r[1] - q[1]); cum.push(L); ref.push([ci, s / FINE]); q = r; } });
+    const n = Math.max(2, Math.ceil(L * (tf ? K_F : 1) / 0.5)), out = []; let j = 0;
+    for (let i = 0; i <= n; i++) {
+      const s = L * i / n; while (j < cum.length - 2 && cum[j + 1] < s) j++;
+      const f = (s - cum[j]) / ((cum[j + 1] - cum[j]) || 1), [c0, t0] = ref[j], [c1, t1] = ref[j + 1];
+      const q = at(cs[c1], c1 === c0 ? t0 + (t1 - t0) * f : t1 * f);
+      out.push(tf ? [FTX(q[0]), FTY(q[1])] : q);
+    }
     return out;
   }
   // la palabra en N puntos: la F de arriba abajo, vuelve por su tinta al travesaño, lo recorre y sale hacia la o

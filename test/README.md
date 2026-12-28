@@ -51,6 +51,7 @@ tiempo fijo y apunta en el registro `fetch-spy: open-meteo <lat>,<lon>` para com
 | `core.test.js` | núcleo (`src/core`) y freno de intentos |
 | `transport.test.js` | transporte, estado de la tele y sondeo de la página |
 | `tv.test.js` | adaptadores de la tele: CDP, puntero, volumen, sondeo de la página y tokens de la isla |
+| `linea-viva.test.js` | la línea viva (`shared/linea-viva.js`) calcula la palabra sin DOM y en la misma caja que con `getPointAtLength` |
 
 ## Capturas y CI
 
