@@ -41,10 +41,10 @@ const isAdmin = au => !!au && au.kind === 'person' && (au.role === 'owner' || au
 const slidesWithHtml = d => !!d && Array.isArray(d.slides) && d.slides.some((/** @type {any} */ s) => s && typeof s === 'object' && 'html' in s);
 
 /**
- * @param {{ io: { cmd: (m: any, who?: { admin: boolean }) => Promise<any>, state: () => Promise<any>, events: (since: number) => Promise<any> },
+ * @param {{ io: { cmd: (m: any, who?: { admin: boolean, conversation?: string | null }) => Promise<any>, state: () => Promise<any>, events: (since: number) => Promise<any> },
  *   profiles?: () => { id: string, label: string }[], log: { info: Function, warn: Function },
  *   normUrl: (s: string) => string | null, self?: string[], lookup?: typeof lookupAll }} o
- *   io.cmd(m, who): la orden, con los permisos de admin si who.admin
+ *   io.cmd(m, who): la orden, con los permisos de admin si who.admin; who.conversation: la del tool_call
  *   profiles: los perfiles personales de la tele (Netflix), `id` estable
  *   normUrl: lo que hará tv_open con el texto (control.normUrl); self: las direcciones de esta tele (SELF, la del mando)
  *   lookup: el DNS (las pruebas lo cambian)
@@ -132,7 +132,7 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [], 
         if (!p.success) res = { ok: false, error: 'invalid_args' };
         else if (no) res = { ok: false, error: no };
         else {
-          const r = await d.run(p.data, { ...io, cmd: m => io.cmd(m, { admin }), audience });
+          const r = await d.run(p.data, { ...io, cmd: m => io.cmd(m, { admin, ...(typeof ev.conversation === 'string' && { conversation: ev.conversation }) }), audience });
           res = answer(TRIM[d.name] ? await TRIM[d.name](p.data, r, admin) : r);
         }
       }

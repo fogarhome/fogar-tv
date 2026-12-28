@@ -19,7 +19,7 @@ module.exports = function createIdle(deps) {
       // Recientes (A3): lo del dueño, no para invitados; abrir pide lo mismo que abrir esa fuente a mano
       { t: 'idle', perm: (m, P, ctx) => {
         if (m.op === 'set' && !P.admin) return 'Solo el administrador';
-        const guest = !!(ctx && ctx.dev && ctx.dev.role === 'guest'), f = idle.focused() || '';
+        const guest = !!ctx && (ctx.asker || ctx.dev)?.role === 'guest', f = idle.focused() || '';
         const recent = ['recents', 'recent', 'forget'].includes(m.op) || (m.op === 'focus' && (m.k === 'up' || (m.k === 'ok' && f.startsWith('r:'))));
         if (recent && guest) return 'Recientes es privado';
         const opens = m.op === 'focus' && m.k === 'ok' ? (f.startsWith('r:') ? f.slice(2) : f) : m.op === 'recent' ? String(m.key || '') : '';

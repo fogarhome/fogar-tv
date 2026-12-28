@@ -332,7 +332,7 @@ function createNetflix({ cdp, cfg, store, log = () => {}, wait = ms => new Promi
     commands: [{
       t: 'netflix',
       perm: (m, P, ctx) => {
-        const guest = !!(ctx.dev && ctx.dev.role === 'guest');
+        const guest = (ctx.asker || ctx.dev)?.role === 'guest';
         if (!P.web) return 'Abrir webs no está permitido';
         if ((guest || isGateway(ctx.dev)) && (m.op === 'setprofile' || m.profile)) return 'Los invitados no pueden elegir el perfil';
         if (guest && PRIVATE.has(m.op)) return 'Lo que se ve en Netflix es privado';   // historial y «seguir viendo» del dueño

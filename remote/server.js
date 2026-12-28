@@ -17,7 +17,7 @@ const { createTvState } = require('./src/core/tv-state');
 const { createRateLimiter } = require('./src/auth/ratelimit');
 const { createAccess } = require('./src/auth/access');
 const createAccessCommands = require('./src/auth/commands');
-const { GATEWAY_DEV, GATEWAY_ADMIN_DEV } = require('./src/auth/permissions');
+const { GATEWAY_DEV, GATEWAY_ADMIN_DEV, permMeet } = require('./src/auth/permissions');
 const createPairRoutes = require('./src/auth/pair-http');
 const { createCdp } = require('./src/tv/cdp');
 const { createPointer, createAudio, createPairScreen } = require('./src/tv/devices');
@@ -224,8 +224,19 @@ const idle = createIdle({
 // con las mismas órdenes que el mando y los permisos de quien habla según el gateway: un miembro de la casa (GATEWAY_DEV;
 // decisión de Sito: no el token maestro) o, si es un admin/owner en su privada, admin (GATEWAY_ADMIN_DEV), y lo mismo que da
 // su API (/api/state, /api/events). quiet: sus argumentos no van al registro (TV_DEBUG)
+// el agente en el turno que abrió un mando de la tele (su conversación, o sin datos para saberlo) no puede más que ese mando:
+// sus permisos y los del agente, lo menor (un invitado no consigue por el agente lo que su mando le niega)
+function agentCmd(m, who) {
+  if (who && who.admin) return run(m, null, { dev: GATEWAY_ADMIN_DEV, quiet: true });
+  const ws = talk.asker(), conv = gw.conversation();
+  const mine = !!ws && !(who && who.conversation && conv && who.conversation !== conv);
+  if (!mine) return run(m, null, { dev: GATEWAY_DEV, quiet: true });
+  const dev = devOf(ws);
+  if (dev && dev.gone) return Promise.resolve({ error: 'acceso retirado' });
+  return run(m, null, { dev: GATEWAY_DEV, asker: dev, quiet: true, perms: permMeet(acc.permsOf(GATEWAY_DEV), acc.permsOf(dev)) });
+}
 const gwTools = createGatewayTools({ log, normUrl: control.normUrl, self: [SELF, CFG.PUBLIC_URL],
-  io: { cmd: (m, who) => run(m, null, { dev: who && who.admin ? GATEWAY_ADMIN_DEV : GATEWAY_DEV, quiet: true }), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
+  io: { cmd: (m, who) => agentCmd(m, who), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
     events: async since => ({ last: stage.lastEvent(), events: stage.events.filter(e => e.n > since), stage: stage.stage.kind, data: stage.stage.data }) },
   profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
 const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR, 'gateway.json')),
@@ -307,7 +318,7 @@ async function run(m, sock, ctx = {}) {
   if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
   const dev = sock ? devOf(sock) : ctx.dev || null;
   if (sock && sock.devId && (!dev || dev.gone)) return { error: 'acceso retirado' };
-  return commands.dispatch(m, { dev, ws: sock, quiet: !!ctx.quiet });
+  return commands.dispatch(m, { dev, ws: sock, quiet: !!ctx.quiet, perms: ctx.perms || null, asker: ctx.asker || null });
 }
 
 // ───────────────────────── transporte: HTTP (rutas + estáticos) y WebSocket
