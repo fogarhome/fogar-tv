@@ -191,8 +191,8 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
     } },
     { t: 'click', perm: 'web', run: m => clickAt(m.x, m.y) },
     { t: 'home', run: () => nav(HOME_URL) },
-    { t: 'back', run: () => hist(-1) },
-    { t: 'forward', run: () => hist(1) },
+    { t: 'back', perm: 'web', run: () => hist(-1) },
+    { t: 'forward', perm: 'web', run: () => hist(1) },
     { t: 'reload', run: async () => { await cdp.call('Page.reload', {}); onReload(); return { ok: 1 }; } },
     { t: 'shot', perm: 'adminQuiet', run: m => shot(m) },
     // reproducción y volumen

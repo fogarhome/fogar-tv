@@ -108,7 +108,7 @@ export const controls = {
     }
     on('me', j => {                                     // el mando se adapta a lo que puede hacer cada uno
       const P = j.perms || {};
-      hide('[data-a=go],[data-url]', !P.web);
+      hide('[data-a=go],[data-url],[data-a=kb],[data-a=fwd]', !P.web);   // sin «abrir webs», tampoco teclado ni puntero (el servidor los niega)
       hide('[data-a=ag],#mic2', P.agent === 'off');
     });
   },

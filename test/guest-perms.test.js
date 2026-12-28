@@ -125,6 +125,35 @@ test('el estado que se difunde a un invitado al cambiar de página no debe lleva
 
 // permiso, ni puntero). Barrera: perm 'web' que sí exige la orden click (clic por CDP). Daño: clic real del puntero X y
 // teclas Tab/Enter/atrás sobre la web que haya, que es justo lo que el permiso quería impedir.
+test('un invitado sin «abrir webs» debe quedarse sin el puntero X (líneas m/c/b de /ws)', async () => {
+  const a = await s.ws(s.token);   // control: el puntero del admin sí llega (así se ve que el registro funciona)
+  a.raw.send('m 3 4');
+  await sleep(200);
+  assert.ok(s.logs().includes('ptr m 3 4'), 'control: la línea del admin llega al puntero');
+  a.close();
+  const g = await s.ws(GUEST);
+  try {
+    await g.wait(m => m.t === 'me');
+    for (const l of ['m 31 -7', 'c 1', 'b 3 1', 'b 3 0']) g.raw.send(l);
+    await sleep(400);
+    const got = s.logs().split('\n').filter(l => /^ptr (m 31 -7|c 1|b 3 [01])$/.test(l.trim()));
+    assert.deepEqual(got, [], 'líneas del invitado sin «abrir webs» que llegaron al puntero X');
+  } finally { g.close(); }
+});
+test('un invitado sin «abrir webs» no debe poder pulsar Enter ni ir atrás en la web de la tele', async () => {
+  const g = await s.ws(GUEST);
+  try {
+    await g.wait(m => m.t === 'me');
+    const keys0 = cdp.find('Input.dispatchKeyEvent').length, hist0 = cdp.find('Page.navigateToHistoryEntry').length;
+    const rk = await g.rpc({ t: 'key', k: 'Enter' });
+    const rb = await g.rpc({ t: 'back' });
+    await sleep(200);
+    const reached = { teclas: cdp.find('Input.dispatchKeyEvent').length - keys0, atras: cdp.find('Page.navigateToHistoryEntry').length - hist0 };
+    assert.deepEqual(reached, { teclas: 0, atras: 0 }, 'llegó a Chrome (respuestas: ' + JSON.stringify({ rk, rb }) + ')');
+  } finally { g.close(); }
+});
+
+// y al agente no admin se le quitan ubicación y horarios (IDLE_CFG, gateway/tools.js). Daño: dónde está la casa y cuándo duerme.
 test('control: el admin ve la ubicación del reposo', async () => {
   const r = await admin({ t: 'idle', op: 'get' });
   assert.equal(r.cfg.lat, 41.987);

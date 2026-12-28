@@ -332,7 +332,8 @@ const onUpgrade = ws.wire({
   onStageSocket: stage.onSocket,
   onBinary: talk.onBinary,
   onClose: talk.onClose,
-  onLine(s) {
+  onLine(s, sock) {                                  // el puntero real y el scroll, como el teclado, piden «abrir webs»
+    if (!acc.permsOf(devOf(sock)).web) return;
     idle.touch();
     if (s.charCodeAt(0) === 119) pagePoll.soon();  // "w": scroll desde el mando, el carril se sondea más a menudo
     pointer.line(s);                                 // "m dx dy", "w dx dy", "c 1", "b 1 1"...
