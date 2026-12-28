@@ -131,17 +131,23 @@ function createAccess({ files, adminUrl, log, sessions, tv, now = Date.now }) {
   }
 
   // ── emparejar: el código aparece en la tele (hay que estar delante de la tele) o se pide permiso a un admin conectado
-  const pairs = new Map(); // pid -> {code, name, ts, tries} o {ask: true, name, ts, result?, denied?}
+  const pairs = new Map(); // pid -> {code, name, ts, tries, ip} o {ask: true, name, ts, ip, result?, denied?}
   const pairLast = new Map();
   const pairDone = pid => sessions.notifyAdmins({ t: 'pairdone', pid });
   function pairClean() {
     for (const [k, v] of pairs) if (now() - v.ts > PAIR_TTL) { pairs.delete(k); if (v.ask) pairDone(k); }
+    for (const [k, t] of pairLast) if (now() - t > 4000) pairLast.delete(k);
     if (![...pairs.values()].some(v => !v.ask)) tv.hideCode();
   }
-  function pairAsk(name) {
+  // una petición nueva de la misma IP sustituye a la que tuviera pendiente: nadie ocupa sola los huecos de todos
+  function dropFrom(ip) {
+    for (const [k, v] of pairs) if (v.ip === ip && !v.result && !v.denied) { pairs.delete(k); if (v.ask) pairDone(k); }
+  }
+  function pairAsk(name, ip) {
     if (!sessions.adminCount()) return { error: 'No hay ningún administrador conectado ahora. Usa el código de la tele.', noAdmin: true };
+    dropFrom(ip);
     const pid = crypto.randomBytes(8).toString('hex');
-    pairs.set(pid, { ask: true, name, ts: now() });
+    pairs.set(pid, { ask: true, name, ts: now(), ip });
     sessions.notifyAdmins({ t: 'pairreq', pid, name });
     setTimeout(pairClean, PAIR_TTL + 500).unref?.();
     return { pid, mode: 'ask' };
@@ -149,14 +155,16 @@ function createAccess({ files, adminUrl, log, sessions, tv, now = Date.now }) {
   async function pairStart(ip, nameIn, mode) {
     pairClean();
     if (now() - (pairLast.get(ip) || 0) < 4000) return { error: 'Espera unos segundos' };
-    if (pairs.size >= 4) return { error: 'Hay otras peticiones pendientes; prueba en un minuto' };
+    const mine = [...pairs.values()].filter(v => v.ip === ip && !v.result && !v.denied).length;
+    if (pairs.size - mine >= 4) return { error: 'Hay otras peticiones pendientes; prueba en un minuto' };
     const name = cleanName(nameIn) || 'Un dispositivo';
-    if (mode === 'ask') { const r = pairAsk(name); if (!r.error) pairLast.set(ip, now()); return r; }
+    if (mode === 'ask') { const r = pairAsk(name, ip); if (!r.error) pairLast.set(ip, now()); return r; }
     if (!tv.ready()) return { error: 'La tele no está disponible ahora mismo' };
     pairLast.set(ip, now());
+    dropFrom(ip);
     const code = String(crypto.randomInt(0, 10000)).padStart(4, '0');
     const pid = crypto.randomBytes(8).toString('hex');
-    pairs.set(pid, { code, name, ts: now(), tries: 0 });
+    pairs.set(pid, { code, name, ts: now(), tries: 0, ip });
     await tv.showCode(code, name);
     setTimeout(pairClean, PAIR_TTL + 500).unref?.();
     return { pid };
@@ -166,8 +174,8 @@ function createAccess({ files, adminUrl, log, sessions, tv, now = Date.now }) {
     const p = pairs.get(String(pid));
     if (!p || p.ask) return { error: 'La petición ha caducado. Pide un código nuevo.' };
     if (String(code).trim() !== p.code) {
-      if (++p.tries >= 3) { pairs.delete(String(pid)); pairClean(); return { error: 'Demasiados fallos. Pide un código nuevo.', dead: true }; }
-      return { error: 'Código incorrecto' };
+      if (++p.tries >= 3) { pairs.delete(String(pid)); pairClean(); return { error: 'Demasiados fallos. Pide un código nuevo.', dead: true, wrong: true }; }
+      return { error: 'Código incorrecto', wrong: true };
     }
     pairs.delete(String(pid)); pairClean();
     return newDevice(p.name, 'guest');

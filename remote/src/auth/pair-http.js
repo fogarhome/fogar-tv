@@ -3,16 +3,19 @@
 // Rutas HTTP de emparejar (/pair/*): pedir y confirmar el código de la tele, pedir permiso a un admin, comprobar el
 // dispositivo y canjear un enlace de admin o el token maestro. Todas con freno de intentos y cookie del dispositivo.
 const { send, json, readBody, cookieTok, setCookie } = require('../transport/http-util');
+const { createRateLimiter } = require('./ratelimit');
 
 /**
  * @param {{
  *   acc: any,                                                   // src/auth/access.js
  *   limiter: { blocked: (ip: string) => boolean, fail: (ip: string) => void },
+ *   codeLimiter?: { blocked: (k: string) => boolean, fail: (k: string) => void },   // fallos del código de 4 cifras, de todos juntos
  *   adminOnline: () => boolean, tvReady: () => boolean,
  * }} deps
  */
-module.exports = function createPairRoutes({ acc, limiter, adminOnline, tvReady }) {
+module.exports = function createPairRoutes({ acc, limiter, codeLimiter = createRateLimiter({ max: 10, ms: 3600_000 }), adminOnline, tvReady }) {
   const { blocked, fail } = limiter;
+  const CODE_BLOCKED = 'Demasiados intentos con el código. Pide acceso a un administrador o espera un rato.';
   async function pair(req, res, { p, ip }) {
     if (req.method !== 'POST') return send(res, 405, '');
     if (blocked(ip)) return json(res, 429, { error: 'Demasiados intentos. Espera un minuto.' });
@@ -20,10 +23,15 @@ module.exports = function createPairRoutes({ acc, limiter, adminOnline, tvReady 
     if (body === null) return send(res, 413, '', { Connection: 'close' });
     let b = {}; try { b = JSON.parse(body || '{}'); } catch {}
     if (p === '/pair/info') return json(res, 200, { adminOnline: adminOnline(), tv: tvReady() });
-    if (p === '/pair/start') { const r = await acc.pairing.start(ip, b.name, b.mode); return json(res, r.error && !r.noAdmin ? 429 : 200, r); }
-    if (p === '/pair/confirm') {
+    if (p === '/pair/start') {
+      if (b.mode !== 'ask' && codeLimiter.blocked('all')) return json(res, 429, { error: CODE_BLOCKED });
+      const r = await acc.pairing.start(ip, b.name, b.mode); return json(res, r.error && !r.noAdmin ? 429 : 200, r);
+    }
+    if (p === '/pair/confirm') { // el código tiene 10 000 valores: además del freno por IP, un tope de fallos entre todos
+      if (codeLimiter.blocked('all')) return json(res, 429, { error: CODE_BLOCKED });
       const r = acc.pairing.confirm(b.pid, b.code);
       if (r.error) fail(ip);
+      if (r.wrong) codeLimiter.fail('all');   // solo un código equivocado de una petición que salió en la tele
       return json(res, r.error ? 403 : 200, r, r.token ? setCookie(r.token, r.expires) : {});
     }
     if (p === '/pair/poll') { const r = acc.pairing.poll(b.pid); return json(res, 200, r, r.token ? setCookie(r.token, r.expires) : {}); }
