@@ -68,4 +68,17 @@ function sameOrigin(req) {
   try { return new URL(o).host.toLowerCase() === String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase(); } catch { return false; }
 }
 
-module.exports = { TYPES, send, json, readBody, cookieTok, setCookie, reqToken, clientIp, isLocalTV, sameOrigin };
+// el nombre por el que se pide es de casa: una IP, un nombre sin dominio, .local/.lan/.home/.internal/.home.arpa/.localhost,
+// la tailnet (.ts.net) o uno de `extra` (la dirección pública configurada). Un nombre de internet que apunta a una IP de
+// casa (DNS que cambia de IP a mitad) no llega al mando
+const HOME_NAME = /(^|\.)(local|lan|home|internal|home\.arpa|localhost|ts\.net)$/;
+/** @param {any} req @param {Set<string>} [extra] */
+function homeHost(req, extra = new Set()) {
+  const raw = String(req.headers['x-forwarded-host'] || req.headers.host || '').split(',')[0].trim().toLowerCase();
+  if (!raw) return true;
+  let h; try { h = new URL('http://' + raw).hostname; } catch { return false; }
+  h = h.replace(/\.$/, '');
+  return !!net.isIP(h.replace(/^\[|\]$/g, '')) || !h.includes('.') || HOME_NAME.test(h) || extra.has(h);
+}
+
+module.exports = { TYPES, send, json, readBody, cookieTok, setCookie, reqToken, clientIp, isLocalTV, sameOrigin, homeHost };

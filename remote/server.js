@@ -348,6 +348,8 @@ async function run(m, sock, ctx = {}) {
 
 // ───────────────────────── transporte: HTTP (rutas + estáticos) y WebSocket
 // {{TV_NAME}} en el HTML y el manifiesto; secure: el mando abierto por http salta a la URL https (micrófono para la voz)
+// nombres admitidos además de los de casa: la dirección pública del mando (Tailscale Serve/Funnel) y la de los enlaces de admin
+const HOSTS = new Set([CFG.PUBLIC_URL, CFG.ADMIN_URL].filter(Boolean).map(u => { try { return new URL(String(u)).hostname.toLowerCase(); } catch { return ''; } }).filter(Boolean));
 const statics = createStatic({ dir: PUB, vars: { TV_NAME: CFG.NAME }, secure: CFG.PUBLIC_URL });
 const handler = createHttp({
   routes: [
@@ -362,9 +364,10 @@ const handler = createHttp({
     ...youtube.routes,
   ],
   fallback: statics.serve,
+  hosts: HOSTS,
 });
 const onUpgrade = ws.wire({
-  log, limiter, auth: acc, run,
+  log, limiter, auth: acc, run, hosts: HOSTS,
   local: { '/idle-ws': (req, socket, head) => idle.upgrade(req, socket, head) }, // datos de la pantalla en reposo
   onStageSocket: stage.onSocket,
   onBinary: talk.onBinary,

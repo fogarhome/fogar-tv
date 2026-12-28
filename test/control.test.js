@@ -60,7 +60,7 @@ test('navegar: normaliza la dirección, búsquedas a Google e historial', async 
 test('/api/* solo desde este equipo: lo que llega por un proxy (Tailscale Serve/Funnel) → 403, aun con el token maestro', async () => {
   for (const h of [{ 'X-Forwarded-For': '100.64.0.7' }, { 'X-Forwarded-Host': 'tele.example.org' }, { 'Tailscale-User-Login': 'a@b.c' }]) {
     const r = await s.api('/api/state', s.token, { headers: h });
-    assert.equal(r.status, 403, JSON.stringify(h));
+    assert.ok(r.status === 403 || r.status === 421, JSON.stringify(h) + ' → ' + r.status);   // 421: un nombre que no es de casa
   }
   assert.equal((await s.api('/api/state')).status, 200);
 });

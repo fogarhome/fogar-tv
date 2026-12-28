@@ -4,7 +4,7 @@
 // del escenario, sin token pero solo desde el propio Chrome). En /ws, además de órdenes JSON, llegan líneas cortas:
 // «p<ts>» (eco para medir latencia) y las del puntero («m dx dy», «w dx dy», «c 1», «b 1 1»…).
 const { WebSocketServer, WebSocket } = require('ws');
-const { clientIp, isLocalTV, cookieTok, sameOrigin } = require('./http-util');
+const { clientIp, isLocalTV, cookieTok, sameOrigin, homeHost } = require('./http-util');
 
 const OPTS = { noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 };
 
@@ -26,6 +26,7 @@ function createWs() {
    *   greet: (ws: any) => any[],                                           // mensajes al conectarse un mando
    *   onBinary?: (buf: Buffer, ws: any) => void,                           // audio del mando (voz)
    *   onClose?: (ws: any) => void,                                         // un mando se cierra
+   *   hosts?: Set<string>,                                                 // nombres de fuera admitidos (la dirección pública)
    * }} d
    */
   function wire(d) {
@@ -56,6 +57,7 @@ function createWs() {
     return function onUpgrade(req, socket, head) {
       const ip = clientIp(req);
       let url; try { url = new URL(req.url, 'http://x'); } catch { return socket.destroy(); }
+      if (!homeHost(req, d.hosts)) return socket.destroy();
       if (local[url.pathname]) {
         if (!isLocalTV(req) || !sameOrigin(req)) return socket.destroy();   // solo las páginas de la propia tele
         return local[url.pathname](req, socket, head);
