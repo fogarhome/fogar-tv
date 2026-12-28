@@ -117,6 +117,8 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [], 
 
   /** @param {import('./events').ToolCall} ev @param {(callId: string, result: any) => Promise<any>} post */
   async function dispatch(ev, post) {
+    // pasado su plazo, el gateway ya la dio por caducada al agente (que puede reintentarla): hacerla ahora sería hacerla dos veces
+    if (typeof ev.deadlineMs === 'number' && Date.now() > ev.deadlineMs) { log.warn('tools: llamada pasada de plazo, no se hace'); return; }
     const d = byName.get(ev.tool);
     let res;
     // sin público (no debería pasar) cuenta como del hogar: lo personal da personal_data
