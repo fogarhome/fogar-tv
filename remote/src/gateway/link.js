@@ -139,7 +139,7 @@ function createGatewayLink({ store, envUrl = '', envKey = '', agent, log, makeCl
     /** @param {Buffer} buf */ audio(buf) { if (client) client.audio(buf); },
     end() { if (client) client.end(); },
     cancel() { if (client) client.cancel(); },
-    /** @param {string} text */ send(text) { if (client) client.send(text); },
+    /** @param {string} text @param {'guest' | 'member' | 'admin'} [role] */ send(text, role) { if (client) client.send(text, role); },
     /** @param {(ev: any) => void} fn */ on(fn) { subs.add(fn); return () => { subs.delete(fn); }; },
     conversation: () => (client ? client.conversation() : null),
     isReady: () => !!client && client.isReady(),

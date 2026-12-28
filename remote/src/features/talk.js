@@ -3,7 +3,7 @@
 // Capacidad «talk»: hablar con Fogar por el Fogar Gateway. Lo escrito en el mando (orden `ask`) va al Gateway y la respuesta
 // vuelve en directo, palabra a palabra, por el mismo WebSocket del mando que preguntó (`{t:'talk', ev}`). Un turno a la vez
 // en toda la pantalla. Admin: instrucciones completas; invitados: instrucciones que les impiden tocar nada personal del
-// dueño (TV_OWNER, si se da). Por voz (`vstart`, audio binario, `vend`) el audio sube en directo al Gateway, la frase
+// dueño (TV_OWNER, si se da); cada `send` dice además al Gateway quién habla (`speaker_role`, ver roleOf). Por voz (`vstart`, audio binario, `vend`) el audio sube en directo al Gateway, la frase
 // reconocida se muestra en el móvil y la tele, y al llegar la final se envía por el mismo camino que `ask`. La capa de la tele (`view`) pinta lo mismo en la pantalla.
 // La respuesta suena en UN solo sitio según `out` del turno: la tele (`speaker`, PCM sin cabecera), el móvil que preguntó (el frame
 // binario entero) o ninguno. Solo suenan los frames del `seq` del turn_start del turno; un `ask` sin `out` (API, MCP) no suena.
@@ -68,6 +68,18 @@ function prompts(name, owner = '') {
   };
 }
 
+/** @typedef {'guest' | 'member' | 'admin'} Role */
+/**
+ * Quién habla para el gateway (`speaker_role` de cada `send`): invitado si el turno va con la frase de invitado o el mando es
+ * invitado; admin si el mando es admin; miembro en lo demás, también sin mando (token maestro por la API o el MCP: lo que el
+ * gateway supone sin el campo). La frase sigue delante igual: un gateway viejo ignora el campo.
+ * @param {any} dev @param {string} mode @returns {Role}
+ */
+const roleOf = (dev, mode) => (mode !== 'full' || (dev && dev.role === 'guest') ? 'guest' : dev && dev.role === 'admin' ? 'admin' : 'member');
+const RANK = ['guest', 'member', 'admin'];
+/** El menor de dos roles: un mensaje con palabras de varios lleva el de menos. @param {Role} a @param {Role} b @returns {Role} */
+const lower = (a, b) => (RANK.indexOf(a) <= RANK.indexOf(b) ? a : b);
+
 /** «Fogar habla»: lo que suena de una respuesta; `ending` tras speaker.end (tele), `view` la tele espera a esto para done.
  * @typedef {{ out: string, ws: any, samples: number, first: number, last: number, timer: any, ending: boolean, view: boolean }} Play */
 
@@ -85,7 +97,7 @@ const NO_SPEAKER = { start() {}, write() {}, end() {}, stop() {} };
 
 /**
  * @param {{
- *   gw: { ensure: () => Promise<boolean>, send: (t: string) => void, audio: (b: Buffer) => void, end: () => void, cancel?: () => void, on: (fn: (ev: any) => void) => () => void },
+ *   gw: { ensure: () => Promise<boolean>, send: (t: string, role?: 'guest' | 'member' | 'admin') => void, audio: (b: Buffer) => void, end: () => void, cancel?: () => void, on: (fn: (ev: any) => void) => () => void },
  *   cfg: { NAME: string, OWNER?: string }, media: () => number,
  *   view?: { turn: (mode: 'island' | 'panel', o?: { voice: boolean }) => void, you: (t: string, final: boolean) => void, fogar: (t: string) => void, done: () => void, error: (t: string) => void,
  *            hide?: () => void, onHide?: (fn: () => void) => void, tool?: (c: ToolView) => void, toolEnd?: (e: { id: string, ok: boolean }) => void,
@@ -107,7 +119,7 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
    *  `cards`: ids de sus llamadas a herramienta que la vista pinta como ficha (solo esas reciben toolEnd).
    *  `held`: eventos `tool` que llegan mientras `maybeGhost` (aún puede ser el parado): a la vista solo si el turno resulta nuestro.
    *  @type {null | { ws: any, turnId: string | null, sent: boolean, reply: string, timer: any, finish: (r: object) => void,
-   *    voice?: 'rec' | 'wait' | 'sent', out?: string, seq?: number, mode?: string, who?: string, cap?: any, waitTimer?: any, phrases?: string[], heard?: boolean, maybeGhost?: boolean,
+   *    voice?: 'rec' | 'wait' | 'sent', out?: string, seq?: number, mode?: string, who?: string, role?: Role, dev?: any, cap?: any, waitTimer?: any, phrases?: string[], heard?: boolean, maybeGhost?: boolean,
    *    cards?: Set<string>, held?: any[], frames?: number, peak?: number }} */
   let turn = null;
   /** La cola del audio: el TTS puede seguir llegando tras turn_end. Con el `seq` del turno acabado, sigue sonando hasta que pasan
@@ -253,9 +265,15 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
 
   /** Tras cancelar un turno de voz, la final que aún pueda llegar se descarta (una vez, y como mucho finalMs). */
   let dropTimer = null;
-  function dropFinal() {
+  /** El turno cortado cuya final se espera: si un turno de voz nuevo la recoge, se queda con el menor de los dos (rol y modo).
+   *  @type {null | { role: Role, mode: string }} */
+  let dropped = null;
+  /** @param {NonNullable<typeof turn>} t */
+  function dropFinal(t) {
     clearTimeout(dropTimer);
-    dropTimer = setTimeout(() => { dropTimer = null; }, finalMs);
+    const r = /** @type {Role} */ (t.role), m = t.mode || 'full';
+    dropped = dropped ? { role: lower(dropped.role, r), mode: dropped.mode === 'full' ? m : dropped.mode } : { role: r, mode: m };
+    dropTimer = setTimeout(() => { dropTimer = null; dropped = null; }, finalMs);
     if (dropTimer.unref) dropTimer.unref();
   }
 
@@ -271,7 +289,7 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
     turn = null; clearTimers(t);
     if (t.voice === 'rec') gw.end();                       // tras vend ya se mandó
     silence();
-    dropFinal();
+    dropFinal(t);
     v('done');
     t.finish({ ok: 1 });
   }
@@ -288,7 +306,7 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
         if (t.turnId) ghostId = t.turnId; else ghostPending = true;
       } else if (t.voice === 'rec' || t.voice === 'wait') {
         if (t.voice === 'rec') gw.end();
-        dropFinal();
+        dropFinal(t);
       }
     }
     silence();
@@ -401,7 +419,7 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
     tell(t.ws, { ev: 'final', text });
     v('you', text, true);
     t.sent = true; arm();
-    gw.send(prefix(t.mode || 'full', t.who || '') + text);
+    gw.send(prefix(t.mode || 'full', t.who || '') + text, lower(/** @type {Role} */ (t.role), roleOf(t.dev, t.mode || 'full')));   // el rol de ahora, si bajó
   }
 
   const foreign = new Set();                             // turnIds de avisos y de otros aparatos (los últimos)
@@ -415,7 +433,7 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
       if (ev.type === 'audio' && ev.seq === tail.seq) { hear(tail, ev); route(tail.out, tail.ws, ev); armTail(); return; }
       if (ev.type === 'down') silence();
     }
-    if (ev.type === 'final' && dropTimer) { clearTimeout(dropTimer); dropTimer = null; return; }   // la final de un turno cancelado
+    if (ev.type === 'final' && dropTimer) { clearTimeout(dropTimer); dropTimer = null; dropped = null; return; }   // la final de un turno cancelado
     if (turn && turn.voice && !turn.sent) return onVoice(ev);
     if (!turn || !turn.sent) return;                       // sin turno nuestro, o aún sin enviar (un push del Gateway): se ignora
     if (ghostId && ev.turnId === ghostId) return;          // lo que quede de un turno parado
@@ -464,9 +482,10 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
   /**
    * @param {any} text @param {any} ws @param {string} [mode] 'full' | 'guest' @param {string} [who] @param {any} [out] 'tv' | 'phone' | 'none'; sin él (API, MCP) no suena
    * @param {any} [interrupt] true: para el turno en vuelo o el habla de Fogar (si puede) en vez de contestar BUSY
+   * @param {Role} [role] quién habla para el gateway (speaker_role); sin él, según `mode` y sin mando
    * @returns {Promise<{ ok: 1, reply: string } | { error: string }>}
    */
-  async function ask(text, ws, mode = 'full', who = '', out = 'none', interrupt = false) {
+  async function ask(text, ws, mode = 'full', who = '', out = 'none', interrupt = false, role = roleOf(null, mode)) {
     text = String(text || '').trim().slice(0, 1000);
     if (!text) return { error: 'mensaje vacío' };
     const busy = gate(ws, mode, interrupt); if (busy) return busy;
@@ -481,23 +500,26 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
     if (turn !== mine) return /** @type {any} */ (result);   // el turno se cerró mientras se conectaba (down, stop)
     if (!ok) { fail(DOWN); return /** @type {any} */ (result); }
     mine.sent = true; arm();
-    gw.send(prefix(mode, who) + text);
+    gw.send(prefix(mode, who) + text, role);
     return /** @type {any} */ (result);
   }
 
   /**
    * Empieza un turno por voz: ocupa `busy` desde ya y el audio que llegue (aunque ensure aún no haya terminado) va al Gateway.
-   * @param {any} ws @param {any} out @param {string} mode @param {string} who @param {any} [interrupt] como en ask
+   * @param {any} ws @param {any} out @param {string} mode @param {string} who @param {any} [interrupt] como en ask @param {Role} [role] como en ask
+   * @param {any} [dev] el aparato del mando (vivo: si le bajan el rol, el mensaje sale con el nuevo)
    * @returns {Promise<{ ok: 1 } | { error: string }>}
    */
-  async function vstart(ws, out, mode, who, interrupt = false) {
+  async function vstart(ws, out, mode, who, interrupt = false, role = roleOf(null, mode), dev = null) {
     const busy = gate(ws, mode, interrupt); if (busy) return busy;
     /** @type {(r: object) => void} */ let finish = () => {};
     const result = new Promise(res => { finish = res; });
     /** @type {NonNullable<typeof turn>} */
-    const mine = turn = { ws, turnId: null, sent: false, reply: '', timer: null, finish, voice: 'rec', mode, who, out: OUTS.includes(out) ? out : 'tv' };
+    const mine = turn = { ws, turnId: null, sent: false, reply: '', timer: null, finish, voice: 'rec', mode, who, role, dev, out: OUTS.includes(out) ? out : 'tv' };
     silence();
-    clearTimeout(dropTimer); dropTimer = null;             // la ventana de un turno cancelado no se come la final de este
+    // la ventana de un turno cancelado no se come la final de este; si la final del cortado llega aquí, cuenta su rol
+    if (dropTimer && dropped) { mine.role = lower(role, dropped.role); if (dropped.mode !== 'full') mine.mode = dropped.mode; }
+    clearTimeout(dropTimer); dropTimer = null; dropped = null;
     mine.cap = setTimeout(() => { if (turn === mine) { log.warn('talk: grabación sin fin'); cancel(); } }, maxVoiceMs);
     if (mine.cap.unref) mine.cap.unref();
     own(ws); v('turn', viewMode(), { voice: true });
@@ -508,11 +530,13 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
     return { ok: 1 };
   }
 
-  /** @param {any} ws */
-  function vend(ws) {
+  /** @param {any} ws @param {Role} [role] @param {string} [mode] los de ahora del mando: si bajaron mientras grababa, cuentan */
+  function vend(ws, role, mode) {
     const t = turn;
     if (!t || t.voice !== 'rec' || t.ws !== ws) return { error: 'no hay grabación' };
     t.voice = 'wait'; clearTimeout(t.cap);
+    if (role) t.role = lower(/** @type {Role} */ (t.role), role);
+    if (mode && mode !== 'full') t.mode = mode;
     // trozos y pico (dBFS, como la compuerta de energía del Gateway, -45): 0 trozos = el móvil no manda; pico bajo = micro mudo
     // con frases ya confirmadas en pausas puede no llegar otra final (no queda audio sin confirmar): se espera poco y se
     // manda lo oído; sin nada oído, la final de siempre o «No te he oído» / «No te he entendido» (ver notHeard)
@@ -560,10 +584,10 @@ function createTalk({ gw, cfg, media, view = NO_VIEW, speaker = NO_SPEAKER, log 
     onClose(/** @type {any} */ ws) { if (turn && turn.ws === ws && (turn.voice === 'rec' || turn.voice === 'wait')) cancel(); },
     /** @type {import('../transport/commands').Command[]} */
     commands: [
-      { t: 'vstart', perm: 'agent', run: (m, { ws, dev, P }) => vstart(ws, m.out, P.agent, who(dev), m.interrupt) },
-      { t: 'vend', perm: 'agent', run: (_m, { ws }) => vend(ws) },
+      { t: 'vstart', perm: 'agent', run: (m, { ws, dev, P }) => vstart(ws, m.out, P.agent, who(dev), m.interrupt, roleOf(dev, P.agent), dev) },
+      { t: 'vend', perm: 'agent', run: (_m, { ws, dev, P }) => vend(ws, roleOf(dev, P.agent), P.agent) },
       { t: 'vcancel', perm: 'agent', run: (_m, { ws }) => { if (turn && turn.ws === ws && (turn.voice === 'rec' || turn.voice === 'wait')) cancel(); return { ok: 1 }; } },
-      { t: 'ask', perm: 'agent', run: (m, { ws, dev, P }) => ask(m.text, ws, P.agent, who(dev), m.out, m.interrupt) },
+      { t: 'ask', perm: 'agent', run: (m, { ws, dev, P }) => ask(m.text, ws, P.agent, who(dev), m.out, m.interrupt, roleOf(dev, P.agent)) },
       // Parar: el turno en vuelo (cancel al Gateway) y el audio, y la tele se limpia ya
       { t: 'stop', perm: 'agent', run: (_m, { ws, P }) => { if (!may(ws, P.agent)) return { error: BUSY }; halt(); v('hide'); return { ok: 1 }; } },
       // Quitar de la tele: solo la vista

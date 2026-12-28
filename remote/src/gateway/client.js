@@ -159,8 +159,9 @@ function createGatewayClient({ url, key, agent, log, WebSocketImpl = WebSocket, 
     end() { out(JSON.stringify({ type: 'end' }), false); },
     /** Corta el turno en curso; el Gateway lo cierra con su propio turn_end. */
     cancel() { out(JSON.stringify({ type: 'cancel' }), false); },
-    /** @param {string} text */
-    send(text) { out(JSON.stringify({ type: 'send', text }), false); },
+    /** `role`: quién habla en ESTE mensaje (`speaker_role`); un gateway que no lo conoce lo ignora.
+     *  @param {string} text @param {'guest' | 'member' | 'admin'} [role] */
+    send(text, role) { out(JSON.stringify({ type: 'send', text, ...(role ? { speaker_role: role } : {}) }), false); },
     /** @param {(ev: GwEvent) => void} fn */
     on(fn) { subs.add(fn); return () => { subs.delete(fn); }; },
     isReady: () => ready,

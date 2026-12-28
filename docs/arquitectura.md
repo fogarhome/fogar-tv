@@ -90,7 +90,12 @@ remote/
                           turno en el Gateway (`cancel`) y corta el audio; `hide` solo la quita; `vstart`/`ask` con `interrupt`
                           paran lo que haya y siguen (sin él, BUSY mientras hay turno o Fogar habla). Interrumpe este servidor:
                           el barge-in del Gateway sigue desactivado. Las llamadas a herramientas del turno van a la tele como fichas.
-                          `talkform` cambia el formato de la capa y el móvil recibe `ev:'form'`
+                          `talkform` cambia el formato de la capa y el móvil recibe `ev:'form'`. Cada `send` al Gateway lleva
+                          `speaker_role`, el de quien pidió ese mensaje: `guest` con la frase de invitado (agente distinto de
+                          `full`) o mando invitado, `admin` con mando admin, `member` en lo demás (también sin mando: token
+                          maestro por la API o el MCP). Si lo componen varios (la final tardía de un turno de voz cortado) o
+                          al mando le bajan el rol mientras habla, el menor. La frase de invitado sigue delante: un gateway
+                          viejo ignora el campo
     agent-ui.js           fichas de herramientas del agente: lista cerrada (`CARD_TOOLS`, por sufijo), `toolCard`, tipos e iconos
                           (`KINDS`); `layoutOf` (el `layout` de tv_open / tv_open_app) y `opensPage` (la herramienta pone otra página)
   src/gateway/
