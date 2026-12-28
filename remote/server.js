@@ -79,8 +79,8 @@ const cdpUp = () => !!(cdp && cdp.ready && cdp.session);   // Chrome (la pantall
 /** @type {ReturnType<typeof createSaved> | null} */ let saved = null;   // los guardados del gateway, igual
 const unseen = () => (!!missed && missed.count() > 0) || (!!saved && saved.count() > 0);      // el estado de la tele y el icono del reposo (solo el booleano)
 const tv = createTvState({ cdpUp, clients: ws.clients, ambient: () => idle.ambient(),
-  gateway: () => gw.status(), unseen });
-const { state, publicState, broadcast } = tv;
+  gateway: () => gw.status(), unseen, permsOf: c => acc.permsOf(devOf(c)) });
+const { state, publicState, stateFor, broadcast } = tv;
 
 // ───────────────────────── Chrome (CDP): lo que pasa en la pestaña activa se reparte entre las capacidades
 // (los ganchos solo se disparan tras cdp.connect(), al final, cuando todas las capacidades ya existen)
@@ -315,7 +315,7 @@ async function run(m, sock, ctx = {}) {
 const statics = createStatic({ dir: PUB, vars: { TV_NAME: CFG.NAME }, secure: CFG.PUBLIC_URL });
 const handler = createHttp({
   routes: [
-    ...createApiRoutes({ limiter, auth: acc, run, publicState, stage, agentBusy: () => talk.busy() || talk.speaking() }),
+    ...createApiRoutes({ limiter, auth: acc, run, stateFor, stage, agentBusy: () => talk.busy() || talk.speaking() }),
     ...createPairRoutes({ acc, limiter, adminOnline: () => sessions.adminSockets().length > 0, tvReady: tvPair.ready }),
     ...spotify.httpRoutes({ ...limiter, okToken: acc.okToken }),
     manifestRoute(statics, acc.tokenDev),
@@ -338,7 +338,7 @@ const onUpgrade = ws.wire({
     pointer.line(s);                                 // "m dx dy", "w dx dy", "c 1", "b 1 1"...
   },
   greet: sock => [
-    publicState(), meOf(sock), keyboard.focusFor(sock), ...talk.greet(sock), // el móvil del intercambio que vuelve: su control de formato
+    stateFor(acc.permsOf(devOf(sock))), meOf(sock), keyboard.focusFor(sock), ...talk.greet(sock), // el móvil del intercambio que vuelve: su control de formato
     ...(acc.permsOf(devOf(sock)).admin ? acc.pairing.pendingAsks().map(p => ({ t: 'pairreq', ...p })) : []), // peticiones de acceso pendientes
   ],
 });

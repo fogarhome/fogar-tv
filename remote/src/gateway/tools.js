@@ -13,7 +13,7 @@
 // Los argumentos y los resultados no van nunca al log: solo el nombre de la herramienta (el del catálogo) y códigos.
 const { z } = require('zod/v4');
 const { defineTools } = require('../tools/definitions');
-const { accountPage, safeUrl, IDLE_CFG, publicUrlError, lookupAll } = require('../auth/redact');
+const { accountPage, safeUrl, idleForGuest, publicUrlError, lookupAll } = require('../auth/redact');
 
 const FAMILY = 'tv';
 const CODE = /^[a-z_]{1,64}$/;                 // lo que el gateway acepta como código de error
@@ -112,13 +112,7 @@ function createGatewayTools({ io, profiles = () => [], log, normUrl, self = [], 
       if (admin || !r || typeof r !== 'object' || typeof r.url !== 'string') return r;
       return { ...r, url: safeUrl(r.url), ...(accountPage(r.url) && { title: null }) };
     },
-    tv_idle: (a, r, admin) => {
-      if (admin || a.op !== 'get' || !r || typeof r !== 'object' || r.error) return r;
-      const c = r.cfg && typeof r.cfg === 'object' ? r.cfg : {};
-      const cfg = Object.fromEntries(IDLE_CFG.filter(k => k in c).map(k => [k, c[k]]));
-      return { cfg: { ...cfg, privacy: { on: !!(c.privacy && c.privacy.on) } }, profile: r.profile, weather: r.weather ?? null, idle: r.idle,
-        idleInMin: r.idleInMin ?? null };
-    },
+    tv_idle: (a, r, admin) => (admin || a.op !== 'get' ? r : idleForGuest(r)),
   };
 
   /** @param {import('./events').ToolCall} ev @param {(callId: string, result: any) => Promise<any>} post */

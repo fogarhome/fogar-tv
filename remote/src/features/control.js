@@ -3,8 +3,10 @@
 // Capacidad «control»: lo que hace un mando de toda la vida sobre la página de la tele. Navegar (con la dirección
 // saneada), historial, reproducir/pausar y saltar en el vídeo, volumen de PipeWire, pulsar por texto o coordenadas,
 // listar enlaces y capturar la pantalla. Cada orden lleva su permiso al lado.
-const { publicUrlError } = require('../auth/redact');
+const { publicUrlError, accountPage, safeUrl } = require('../auth/redact');
 const { isGateway } = require('../auth/permissions');
+
+const PERSONAL = 'Esta página es personal';
 
 /** La capa del agente deja pasar el puntero (o deja de hacerlo). @param {boolean} on */
 const AGENT_PASS = on => `window.TVAgent&&window.TVAgent.pass&&window.TVAgent.pass(${on})`;
@@ -173,8 +175,19 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
       if (u && u !== HOME_URL && !ctx.P.admin && !isGateway(ctx.dev) && (await publicUrlError(u))) return { error: 'Esa dirección no se puede abrir desde aquí' };
       return nav(m.url, m.layout);
     } },
-    { t: 'links', perm: 'web', run: m => links(m.text) },
-    { t: 'clicktext', perm: 'web', run: m => clickText(m.text) },
+    // quien no es admin no lee una página de cuenta, y los enlaces le llegan sin query ni `#` (como tv_links del agente)
+    { t: 'links', perm: 'web', run: async (m, ctx) => {
+      if (ctx.P.admin) return links(m.text);
+      if (accountPage(state.url)) return { error: PERSONAL };
+      const r = await links(m.text);
+      if (accountPage(state.url)) return { error: PERSONAL };
+      if (!Array.isArray(r.items)) return r;
+      return { ...r, items: r.items.map((/** @type {any} */ it) => ({ ...it, href: safeUrl(it.href) })) };
+    } },
+    { t: 'clicktext', perm: (m, P) => (!P.web ? 'Abrir webs no está permitido' : !P.admin && accountPage(state.url) ? PERSONAL : null), run: async (m, ctx) => {
+      const r = await clickText(m.text);
+      return ctx.P.admin || !r.clicked ? r : { clicked: { ...r.clicked, href: safeUrl(r.clicked.href) } };
+    } },
     { t: 'click', perm: 'web', run: m => clickAt(m.x, m.y) },
     { t: 'home', run: () => nav(HOME_URL) },
     { t: 'back', run: () => hist(-1) },

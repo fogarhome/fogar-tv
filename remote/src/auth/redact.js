@@ -31,6 +31,14 @@ function safeUrl(u) {
 }
 // tv_idle get para quien no es admin: nada de dónde está la casa ni de los horarios de quien vive en ella
 const IDLE_CFG = ['mode', 'idleMin', 'music', 'calm', 'layout', 'glass'];
+/** La respuesta de idle get recortada a lo de presentación. @param {any} r */
+function idleForGuest(r) {
+  if (!r || typeof r !== 'object' || r.error) return r;
+  const c = r.cfg && typeof r.cfg === 'object' ? r.cfg : {};
+  const cfg = Object.fromEntries(IDLE_CFG.filter(k => k in c).map(k => [k, c[k]]));
+  return { cfg: { ...cfg, privacy: { on: !!(c.privacy && c.privacy.on) } }, profile: r.profile, weather: r.weather ?? null, idle: r.idle,
+    idleInMin: r.idleInMin ?? null };
+}
 
 // la red de casa, la propia máquina y lo que no es una dirección pública (v4; las v4 dentro de una v6 ::ffff:x también cuentan)
 const PRIVATE = new net.BlockList();
@@ -69,4 +77,4 @@ async function publicUrlError(u, { selfHosts = new Set(), lookup = lookupAll } =
   return undefined;
 }
 
-module.exports = { accountPage, safeUrl, IDLE_CFG, publicHost, publicUrlError, lookupAll };
+module.exports = { accountPage, safeUrl, IDLE_CFG, idleForGuest, publicHost, publicUrlError, lookupAll };

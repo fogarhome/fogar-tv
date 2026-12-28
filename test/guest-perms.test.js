@@ -1,0 +1,143 @@
+'use strict';
+// Permisos de invitados y miembros por todos los caminos (mando, agente, API): lo que no tienen no les llega.
+const { test, before, after } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { start } = require('./helpers/server');
+const { startFakeCdp } = require('./helpers/fake-cdp');
+const { startFakeGateway } = require('./helpers/fake-gateway');
+const createControl = require('../remote/src/features/control');
+const { createCommands } = require('../remote/src/transport/commands');
+const { createAudio } = require('../remote/src/tv/devices');
+const { permSan } = require('../remote/src/auth/permissions');
+
+const sha = x => crypto.createHash('sha256').update(x).digest('hex');
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const NOW = Date.now();
+const GUEST = crypto.randomBytes(16).toString('hex');           // token del invitado de prueba
+const MAIL_URL = 'https://mail.google.com/mail/u/0/#inbox/FAKEmsgIdVerificador';
+const MAIL_TITLE = 'Recibidos (7) - nadie.ficticio@ejemplo.test - Gmail';
+const OAUTH_URL = 'https://app.ejemplo.test/vuelta#access_token=FAKE-OAUTH-VERIFICADOR&token_type=bearer';
+const NOTE = 'Aviso ficticio del verificador: recoger a Leo a las 17:30';
+
+const SPY = `'use strict';
+const real = globalThis.fetch;
+globalThis.fetch = async (url, opts) => {
+  const u = String(url);
+  if (u.startsWith('http://127.0.0.1')) return real(url, opts);
+  if (u === 'https://accounts.spotify.com/api/token') {
+    const b = new URLSearchParams(String((opts && opts.body) || ''));
+    process.stderr.write('vspy-token: ' + b.get('grant_type') + '\\n');
+    if (b.get('grant_type') !== 'authorization_code') return new Response('{"error":"invalid_grant"}', { status: 400, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify({ access_token: 'A-AJENA', refresh_token: 'R-AJENA', expires_in: 3600, scope: 'user-read-playback-state' }), { headers: { 'Content-Type': 'application/json' } });
+  }
+  if (u.startsWith('https://api.spotify.com/')) return new Response('{"devices":[]}', { headers: { 'Content-Type': 'application/json' } });
+  process.stderr.write('vspy-cortado: ' + u.split('?')[0] + '\\n');
+  throw new Error('sin red en la prueba');
+};
+`;
+
+// wpctl falso con la semántica de PipeWire que usa devices.js: «N%+» suma, «-l 1.0» topa en 100, y tarda 50 ms
+const wpctl = volFile => `#!/bin/sh
+F='${volFile}'
+v=$(cat "$F" 2>/dev/null || echo 20)
+case "$1" in
+  get-volume)
+    if [ "$v" -ge 100 ]; then echo "Volume: 1.00"; elif [ "$v" -lt 10 ]; then echo "Volume: 0.0$v"; else echo "Volume: 0.$v"; fi ;;
+  set-volume)
+    sleep 0.05
+    a="$3"
+    case "$a" in
+      *%+) d=$(echo "$a" | tr -dc '0-9'); v=$((v + d)); [ "$v" -gt 100 ] && v=100 ;;
+      *%-) d=$(echo "$a" | tr -dc '0-9'); v=$((v - d)); [ "$v" -lt 0 ] && v=0 ;;
+      1.00) v=100 ;;
+      0.*) t="\${a#0.}"; t="\${t#0}"; v=$((t + 0)) ;;
+    esac
+    echo "$v" > "$F" ;;
+esac
+exit 0
+`;
+
+let s, cdp, tmp, volFile;
+const admin = async body => (await s.api('/api/cmd', s.token, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })).json();
+const apiState = async () => (await s.api('/api/state')).json();
+
+before(async () => {
+  { const w = await start(); await w.stop(); }   // calentamiento: el primer arranque en frío puede tardar
+  tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vinv-'));
+  fs.writeFileSync(path.join(tmp, 'spy.js'), SPY);
+  const bin = path.join(tmp, 'bin'); fs.mkdirSync(bin);
+  volFile = path.join(tmp, 'vol'); fs.writeFileSync(volFile, '20\n');
+  fs.writeFileSync(path.join(bin, 'wpctl'), wpctl(volFile), { mode: 0o755 });
+  cdp = await startFakeCdp({ pages: [{ targetId: 'P1', type: 'page', url: MAIL_URL, title: MAIL_TITLE }] });
+  s = await start({
+    cdpPort: cdp.port,
+    env: { TV_DEBUG: '1', NODE_OPTIONS: '--require ' + path.join(tmp, 'spy.js'), PATH: `${bin}:${process.env.PATH}` },
+    files: {
+      'devices.json': [{ id: 'c0ffee01', name: 'Invitado de prueba', role: 'guest', h: sha(GUEST), created: NOW, seen: NOW, expires: NOW + 12 * 3600e3 }],
+      // el admin ha quitado «Abrir webs y apps» a invitados y les ha puesto el volumen máximo al 30 %
+      'access.json': { guestHours: 24, guest: { web: false, volMax: 30 }, member: {} },
+      'idle.json': { city: 'Pueblo Ficticio', lat: 41.987, lon: -2.345, tz: 'Europe/Madrid', bed: '23:10', wake: '06:40', perDay: true, week: { fri: { bed: '00:30', wake: '09:00' } } },
+      'missed.json': [{ text: NOTE, at: NOW - 120_000, conversation: 'conv-ficticia' }],
+      'spotify.json': { clientId: 'cliente-ficticio', refresh: 'R-DEL-DUENO', access: 'A-DEL-DUENO', expires: NOW + 3600e3, scope: 'user-read-playback-state' },
+    },
+  });
+  await cdp.waitFor(m => m.method === 'Target.attachToTarget');
+  for (let i = 0; i < 150; i++) { if ((await apiState()).url === MAIL_URL && (await apiState()).vol === 20) break; await sleep(40); }
+});
+after(async () => { if (s) await s.stop(); if (cdp) await cdp.close(); if (tmp) fs.rmSync(tmp, { recursive: true, force: true }); });
+
+test('control: el invitado entra por /ws, es invitado, sin «abrir webs», volumen máximo 30 y nav le da error', async () => {
+  const g = await s.ws(GUEST);
+  try {
+    const me = await g.wait(m => m.t === 'me');
+    assert.equal(me.role, 'guest');
+    assert.equal(me.perms.web, false);
+    assert.equal(me.perms.volMax, 30);
+    assert.equal((await g.rpc({ t: 'nav', url: 'https://example.org/' })).error, 'Abrir webs no está permitido');
+    assert.equal((await g.rpc({ t: 'click', x: 10, y: 10 })).error, 'Abrir webs no está permitido');
+    const st = await apiState();
+    assert.equal(st.url, MAIL_URL, 'el admin (API local) ve la URL completa: el Chrome falso está enganchado');
+    assert.equal(st.vol, 20, 'el wpctl falso responde');
+  } finally { g.close(); }
+});
+
+test('el estado que recibe un invitado al conectar debe venir sin el # ni el título de una página de correo', async () => {
+  const g = await s.ws(GUEST);
+  try {
+    const st = await g.wait(m => m.t === 'state');
+    assert.deepEqual({ fragmento: String(st.url).includes('#'), correoEnTitulo: String(st.title).includes('@') }, { fragmento: false, correoEnTitulo: false },
+      'estado al invitado: ' + JSON.stringify({ url: st.url, title: st.title }));
+  } finally { g.close(); }
+});
+test('el estado que se difunde a un invitado al cambiar de página no debe llevar tokens del #fragmento', async () => {
+  const g = await s.ws(GUEST);
+  try {
+    await g.wait(m => m.t === 'state');
+    cdp.event('Target.targetInfoChanged', { targetInfo: { targetId: 'P1', type: 'page', url: OAUTH_URL, title: 'Vuelta' } });
+    const st = await g.wait(m => m.t === 'state' && String(m.url).startsWith('https://app.ejemplo.test/'), 4000);
+    assert.ok(!String(st.url).includes('access_token'), 'difusión al invitado: ' + st.url);
+  } finally { g.close(); }
+});
+
+// permiso, ni puntero). Barrera: perm 'web' que sí exige la orden click (clic por CDP). Daño: clic real del puntero X y
+// teclas Tab/Enter/atrás sobre la web que haya, que es justo lo que el permiso quería impedir.
+test('control: el admin ve la ubicación del reposo', async () => {
+  const r = await admin({ t: 'idle', op: 'get' });
+  assert.equal(r.cfg.lat, 41.987);
+});
+test('idle get de un invitado no debe darle la ubicación ni el horario de sueño de la casa', async () => {
+  const g = await s.ws(GUEST);
+  try {
+    const r = await g.rpc({ t: 'idle', op: 'get' });
+    const c = (r && r.cfg) || {};
+    const leaked = Object.fromEntries(['city', 'lat', 'lon', 'tz', 'bed', 'wake', 'week'].filter(k => k in c).map(k => [k, c[k]]));
+    assert.deepEqual(leaked, {}, 'el invitado recibe');
+  } finally { g.close(); }
+});
+
+// queden fuera depende de la decisión de Sito). Barrera: el texto de los avisos solo para quien deba verlos. Daño: lee los
+// avisos de la casa y, con «seen», los borra para todos (y en el gateway, ver el último caso).
