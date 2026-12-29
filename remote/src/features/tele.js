@@ -7,10 +7,12 @@
 //   - al apagar o pasar a Tele (por orden nuestra o con el mando original) se pausa lo que suena en Fogar TV, una vez;
 //   - src con la tele apagada la enciende antes (fogar: el encendido ya va a Fogar TV; tv: encender y luego Tele);
 //   - channel abre la TDT (encendiendo si hace falta, sin saltar a Fogar TV) y marca el número;
-//   - las órdenes que necesitan la pantalla esperan antes a ver Fogar TV delante (ensureFogar, como mucho 6 s).
+//   - las órdenes que necesitan la pantalla esperan antes a ver Fogar TV delante (ensureFogar, como mucho 6 s); nav e
+//     inicio, con una lectura de hace nada en Fogar TV, van ya y la lectura a la vez (Fogar TV después, si hace falta).
 const { TV_KEYS } = require('../tv/android-tv');
 
 const WATCHED_MS = 3000, IDLE_MS = 15000;
+const FRESH_MS = WATCHED_MS + 1000; // lectura «reciente»: la del sondeo con mandos (cada 3 s, más lo que tarda) siempre lo es
 const ENSURE_MS = 6000, ENSURE_STEP_MS = 500;
 const QUIET_KEYS = new Set(['up', 'down', 'left', 'right', 'ok']); // la cruceta va a ráfagas: sin lectura tras cada una
 // shortcut: espera fija a que la TDT esté delante antes de marcar (en la prueba bastaron 3 s); bajarla si sobra en la tele
@@ -20,6 +22,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // órdenes que ponen algo en pantalla: antes, Fogar TV delante (`t`, o `t:op` si solo cuenta esa op; buscar no enciende)
 const SCREEN = new Set(['nav', 'home', 'youtube:play', 'present', 'show', 'netflix:open', 'netflix:play', 'idle:show']);
+// las que no esperan a la lectura si la última dice Fogar TV: un vídeo o el escenario (con su tiempo) empezarían sin verse
+// si la tele se apagó o pasó a Tele en ese hueco, y la pausa de ese cambio podría parar el vídeo recién puesto
+const EAGER = new Set(['nav', 'home']);
 
 /**
  * @param {{ tv: ReturnType<typeof import('../tv/android-tv').createAndroidTv>, state: any, broadcast: () => void,
@@ -34,12 +39,14 @@ function createTele({ tv, state, broadcast, watched, pause, onOff, log }) {
   let own = false;
   /** @type {null|'off'|'tv'} ya pausamos para este cambio (orden propia), hasta pausedUntil */
   let pausedFor = null, pausedUntil = 0;
+  let readAt = -Infinity; // cuándo acabó la última lectura buena
   const quietPause = () => pause().catch(() => {});
 
   async function read() {
     const before = JSON.stringify([state.tv, state.vol, state.muted]);
     try {
       const s = await tv.status();
+      readAt = Date.now();
       state.tv = { power: s.power, src: s.src };
       if (s.vol !== null) { state.vol = s.vol; state.muted = s.muted; }
     } catch { state.tv = { power: null, src: null }; }
@@ -149,9 +156,14 @@ function createTele({ tv, state, broadcast, watched, pause, onOff, log }) {
   function withScreen(cmds, types) {
     return cmds.map(c => (types.has(c.t) || [...types].some(x => x.startsWith(c.t + ':')) ? { ...c, run: async (m, ctx) => {
       if (types.has(m.t) || types.has(m.t + ':' + m.op)) {
-        await readNow();   // el estado guardado puede tener 15 s: la tele pudo apagarse con el mando original
         // sin responder y sin haberla visto apagada no se espera: la orden va directa
-        if ((asleep() || state.tv.src === 'tv') && !(await ensureFogar())) log.info('tele: no llegó a Fogar TV a tiempo');
+        const front = async () => { if ((asleep() || state.tv.src === 'tv') && !(await ensureFogar())) log.info('tele: no llegó a Fogar TV a tiempo'); };
+        // leída en Fogar TV hace nada: la orden va ya y la lectura a la vez; si dice apagada o Tele, Fogar TV después
+        if (EAGER.has(m.t) && state.tv.power === 'on' && state.tv.src === 'fogar' && Date.now() - readAt < FRESH_MS) readNow().then(front).catch(() => {});
+        else {
+          await readNow();   // el estado guardado puede tener 15 s: la tele pudo apagarse con el mando original
+          await front();
+        }
       }
       return c.run(m, ctx);
     } } : c));

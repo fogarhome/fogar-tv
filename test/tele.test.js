@@ -125,12 +125,41 @@ test('un fallo al difundir no para el sondeo', async t => {
 test('withScreen lee al momento: guardada encendida, apagada de verdad → enciende', async t => {
   const { tv, tele, step } = setup(t);
   tele.start(); await flush();                    // guardado: on / fogar
+  await step(5000);                               // ya no es reciente (sin mandos, el sondeo va cada 15 s)
   tv.st = { ...tv.st, power: 'off', src: null };  // apagada con el mando original, sin sondeo todavía
   const [nav] = tele.withScreen([{ t: 'nav', run: () => ({ ok: 1 }) }], new Set(['nav']));
   const p = nav.run({ t: 'nav' }, /** @type {any} */ ({}));
   await flush();
   assert.deepEqual(tv.calls, ['pause', 'power:true'], 'el apagado de fuera también pausa');
   tv.st = { ...tv.st, src: 'fogar' }; await step(500);
+  assert.deepEqual(await p, { ok: 1 });
+});
+
+test('withScreen con lectura reciente en Fogar TV: inicio no espera a la lectura; si estaba apagada, enciende después', async t => {
+  const { tv, tele, step } = setup(t);
+  tele.start(); await flush();                    // lectura buena hace nada: on / fogar
+  const st = tv.status; let release;
+  tv.status = () => new Promise(r => { release = () => { tv.status = st; r(st()); }; });
+  const [home] = tele.withScreen([{ t: 'home', run: () => ({ ok: 1 }) }], SCREEN);
+  const r = await Promise.race([home.run({ t: 'home' }, /** @type {any} */ ({})), flush().then(() => 'esperando')]);
+  assert.deepEqual(r, { ok: 1 }, 'responde con la lectura aún en marcha');
+  tv.st = { ...tv.st, power: 'off', src: null };  // la lectura revela que la apagaron con el mando original
+  release(); await flush();
+  assert.deepEqual(tv.calls, ['pause', 'power:true']);
+  tv.st = { ...tv.st, src: 'fogar' }; await step(500);
+  assert.equal(tv.calls.length, 2);
+});
+
+test('withScreen con lectura reciente en Fogar TV: un vídeo sí espera a la lectura', async t => {
+  const { tv, tele } = setup(t);
+  tele.start(); await flush();
+  const st = tv.status; let release;
+  tv.status = () => new Promise(r => { release = () => r(st()); });
+  const [yt] = tele.withScreen([{ t: 'youtube', run: () => ({ ok: 1 }) }], SCREEN);
+  let done = false; const p = yt.run({ t: 'youtube', op: 'play' }, /** @type {any} */ ({})).then(r => { done = true; return r; });
+  await flush();
+  assert.equal(done, false);
+  release();
   assert.deepEqual(await p, { ok: 1 });
 });
 

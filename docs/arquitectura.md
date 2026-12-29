@@ -79,6 +79,7 @@ remote/
                           Sondea cada 3 s con mandos conectados y cada 15 s sin ellos; el volumen de Spotify es el de la tele. Al encenderse
                           la tele (también con el mando original) va a Fogar TV; al apagar o pasar a Tele pausa lo que suena; las órdenes que
                           necesitan la pantalla (`withScreen`/`ensureFogar`) la enciende y vuelven a Fogar TV antes, 6 s como mucho
+                          (`nav` e inicio, con una lectura de menos de 4 s en Fogar TV, no la esperan: Fogar TV después si hace falta)
     keyboard.js           key, text, field (escribir en directo), focus (aviso de foco)
     stage.js              present, show, stage, close, toast; ruta /stage/p*.html; canal /stage-ws
     spotify.js            spotify (todas las acciones), spwatch; rutas /spotify/login y /spotify/callback
