@@ -20,9 +20,10 @@ async function until(pred, what = 'la condición') {
 }
 
 /**
- * @param {{ ctx?: object, night?: any, busy?: boolean, maxWaitMs?: number, duckHangs?: boolean, duckWaitMs?: number, turnIdleMs?: number, conversation?: string | null }} [o]
+ * @param {{ ctx?: object, night?: any, busy?: boolean, maxWaitMs?: number, duckHangs?: boolean, duckWaitMs?: number, turnIdleMs?: number, conversation?: string | null,
+ *   refresh?: (state: any) => Promise<any>, freshMs?: number }} [o]
  */
-function make({ ctx = {}, night = NIGHT, busy = false, maxWaitMs = 60_000, duckHangs = false, duckWaitMs, turnIdleMs, conversation = 'c1' } = {}) {
+function make({ ctx = {}, night = NIGHT, busy = false, maxWaitMs = 60_000, duckHangs = false, duckWaitMs, turnIdleMs, conversation = 'c1', refresh, freshMs } = {}) {
   const subs = new Set();
   /** Todo lo que se llama, en orden, en una sola lista. */ const calls = [];
   const logs = [];
@@ -50,6 +51,7 @@ function make({ ctx = {}, night = NIGHT, busy = false, maxWaitMs = 60_000, duckH
     link, policyCtx: () => state.ctx, night, view, speaker, duck, missed, log,
     busy: () => { state.busyCalls++; return state.busy; }, pollMs: 1, maxWaitMs, now: () => state.now,
     ...(duckWaitMs !== undefined ? { duckWaitMs } : {}), ...(turnIdleMs !== undefined ? { turnIdleMs } : {}),
+    ...(refresh ? { refresh: () => refresh(state) } : {}), ...(freshMs !== undefined ? { freshMs } : {}),
   });
   const emit = ev => { for (const f of [...subs]) f(ev); };
   const ev = {
@@ -482,4 +484,71 @@ test('un temporizador que esperó a que acabara una conversación larga sigue so
   await tick();
   t.state.now += 60_000; t.state.busy = false;
   await until(() => has(t, 'end'), 'speaker.end');
+});
+
+// ───────── antes de decidir, la tele de verdad (refresh), con tope corto (freshMs)
+test('antes de decidir mira la tele de verdad: un vídeo que suena sin que nadie lo supiera → solo tarjeta', async () => {
+  // la foto vieja (sin mandos, nadie sondeaba) dice que no hay vídeo; la lectura de ahora, que suena
+  const t = make({ refresh: async st => { await new Promise(r => setTimeout(r, 5)); st.ctx = { ...st.ctx, media: 1 }; } });
+  t.ev.start('a'); t.ev.token('a', 'Ha llegado el paquete.'); t.ev.audio('a'); t.ev.end('a');
+  await until(() => has(t, 'done'), 'la tarjeta acabada');
+  assert.ok(t.logs.some(l => l.includes('aviso a → card')), t.logs.join('\n'));
+  assert.ok(!has(t, 'start') && !has(t, 'write'), 'no habla encima del vídeo');
+  assert.deepEqual(t.calls.find(c => c[0] === 'fogar'), ['fogar', 'Ha llegado el paquete.']);
+});
+
+test('lo que llega mientras se lee la tele (texto, audio y su fin) no se pierde: habla entero', async () => {
+  let done;
+  const t = make({ refresh: () => new Promise(r => { done = r; }) });
+  t.ev.start('a'); t.ev.token('a', 'Hola'); t.ev.audio('a'); t.ev.audio('a'); t.ev.end('a');
+  await tick();
+  assert.equal(t.calls.length, 0, 'aún sin decidir: nada en la tele');
+  done();
+  await until(() => has(t, 'end'), 'speaker.end');
+  assert.deepEqual(t.kinds().filter(k => k === 'write').length, 2, 'los dos trozos de audio');
+  assert.ok(has(t, 'fogar'));
+});
+
+test('si la lectura de la tele no acaba, el aviso no se queda colgado: tope corto y lo último que se sabe', async () => {
+  const t = make({ refresh: () => new Promise(() => {}), freshMs: 30 });
+  const t0 = Date.now();
+  t.ev.start('a'); t.ev.token('a', 'Hola'); t.ev.audio('a'); t.ev.end('a');
+  await until(() => has(t, 'end'), 'speaker.end');
+  assert.ok(Date.now() - t0 < 1000, 'decidido al tope');
+  assert.ok(t.logs.some(l => l.includes('aviso a → speak')));
+});
+
+test('si la lectura de la tele falla, se decide con lo último que se sabe', async () => {
+  const t = make({ ctx: { media: 1 }, refresh: async () => { throw new Error('cdp caído'); } });
+  t.ev.start('a'); t.ev.token('a', 'Hola'); t.ev.end('a');
+  await until(() => has(t, 'done'), 'la tarjeta acabada');
+  assert.ok(t.logs.some(l => l.includes('aviso a → card')));
+  assert.ok(t.logs.some(l => l.includes('lectura de la tele con error')));
+});
+
+test('con lecturas que tardan distinto, los avisos salen en orden de llegada', async () => {
+  const waits = [40, 1];
+  const t = make({ refresh: () => new Promise(r => setTimeout(r, waits.shift())) });
+  t.ev.start('a'); t.ev.token('a', 'Primero'); t.ev.end('a');
+  t.ev.start('b'); t.ev.token('b', 'Segundo'); t.ev.end('b');
+  await until(() => t.calls.filter(c => c[0] === 'fogar').length === 2 || t.logs.filter(l => / → /.test(l)).length === 2, 'los dos decididos');
+  const order = t.logs.filter(l => / → /.test(l)).map(l => l.match(/aviso (\w) →/)[1]);
+  assert.deepEqual(order, ['a', 'b']);
+});
+
+test('un aviso quitado mientras se lee la tele no sale', async () => {
+  let done;
+  const t = make({ refresh: () => new Promise(r => { done = r; }) });
+  t.ev.start('a'); t.ev.token('a', 'Hola'); t.ev.error('a');
+  done(); await tick(); await tick();
+  assert.equal(t.calls.length, 0);
+  assert.equal(t.missed.items.length, 0);
+});
+
+test('aviso guardado (say): espera a la lectura antes de pedir la voz, y con un vídeo sonando no la pide', async () => {
+  const t = make({ refresh: async st => { st.ctx = { ...st.ctx, media: 1 }; } });
+  let asked = 0;
+  await t.n.say({ id: 'x', conversation: 'c1', text: 'Recoge la ropa', timer: false, silent: false, voice: async function* () { asked++; yield Buffer.alloc(48); } });
+  await until(() => has(t, 'done'), 'la tarjeta acabada');
+  assert.equal(asked, 0, 'solo tarjeta: la voz no se pide');
 });

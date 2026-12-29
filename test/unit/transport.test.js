@@ -99,6 +99,32 @@ test('sondeo de la página: solo con mandos conectados, y avisa si cambia', asyn
   assert.equal(bc, 1, 'sin cambios no se difunde');
 });
 
+test('sondeo de la página: poll(true) lee ya aunque no haya mandos, y dos lecturas a la vez son una', async () => {
+  let calls = 0, release;
+  const cdp = { ready: true, session: 'S', call: () => { calls++; return new Promise(r => { release = () => r({ result: { value: [1, 0, 0, 720] } }); }); } };
+  const state = { media: -1, scroll: null };
+  const poll = createPagePoll({ cdp, state, broadcast: () => {}, watched: () => false });
+  const a = poll.poll(true), b = poll.poll(true), c = poll.poll();
+  assert.equal(calls, 1, 'una sola lectura por CDP');
+  release(); await Promise.all([a, b, c]);
+  assert.equal(state.media, 1, 'el vídeo que suena, sin mandos conectados');
+  cdp.ready = false;
+  await poll.poll(true);
+  assert.equal(calls, 1, 'sin Chrome no pregunta');
+});
+
+test('sondeo de la página: una lectura suelta no da `playback` con una muestra vieja (la espera de reproducción vale)', async () => {
+  let t = 0, watched = true;
+  const seen = [];
+  const cdp = { ready: true, session: 'S', call: async () => { t += 30; return { result: { value: [1, 0, 0, 720, [1, t]] } }; } };
+  const poll = createPagePoll({ cdp, state: { media: -1, scroll: null }, broadcast: () => {}, watched: () => watched, onPlayback: on => seen.push(on), dwellMs: 600 });
+  await poll.poll();                                    // con mando: una muestra
+  watched = false;                                      // se va el mando; mucho después llega un aviso
+  await new Promise(r => setTimeout(r, 700));
+  await poll.poll(true);
+  assert.deepEqual(seen, [], 'una sola lectura nueva no basta para «reproduciendo»');
+});
+
 test('sondeo de la página: con la capa del agente a la vista sondea aunque no haya mandos y avisa de `playback`', async () => {
   let calls = 0, active = false, t = 0;
   const seen = [];

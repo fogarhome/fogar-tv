@@ -420,3 +420,21 @@ test('onOff que devuelve una promesa rechazada: sin rechazo sin manejar y el son
   tv.st = { ...tv.st, power: 'on', src: 'fogar' }; await step(15000);
   assert.equal(tv.st.power, 'on');
 });
+
+test('fresh (antes de decidir un aviso): lee si la última lectura no es reciente; si falla, se queda lo último que se sabe', async t => {
+  const { tv, state, tele, step } = setup(t);
+  tele.start(); await step(0);
+  assert.deepEqual(state.tv, { power: 'on', src: 'fogar' });
+  let reads = 0; const status = tv.status; tv.status = async () => { reads++; return status(); };
+  await tele.fresh();
+  assert.equal(reads, 0, 'la lectura es reciente: no vuelve a leer');
+  await step(5000);
+  tv.st = { ...tv.st, src: 'tv' };
+  await tele.fresh();
+  assert.equal(reads, 1);
+  assert.deepEqual(state.tv, { power: 'on', src: 'tv' }, 'lo de ahora');
+  await step(5000);
+  tv.fail = true;
+  await tele.fresh();
+  assert.deepEqual(state.tv, { power: 'on', src: 'tv' }, 'si falla, lo último que se sabe');
+});

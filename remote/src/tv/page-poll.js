@@ -2,8 +2,8 @@
 // @ts-check
 // Sondeo de la página: multimedia (reproduciendo / pausa), posición de scroll y reproducción de verdad (`playback`).
 // Con algún mando conectado, cada 1,5 s; durante 2 s tras cada scroll del mando, cada 250 ms. Mientras la capa del agente
-// está en pantalla, cada 250 ms aunque no haya mandos: de ahí sale el paso del panel a la píldora.
-// Nunca dos lecturas a la vez por CDP.
+// está en pantalla, cada 250 ms aunque no haya mandos: de ahí sale el paso del panel a la píldora. poll(true) lee ya,
+// sin mandos también (un aviso, antes de decidir si habla). Nunca dos lecturas a la vez por CDP: se espera la que va.
 const { PAGE_PROBE, parseProbe, parsePlayback, createPlaybackWatch } = require('./devices');
 
 const SLOW_MS = 1500;   // con mandos y nada más
@@ -16,7 +16,8 @@ const FAST_FOR_MS = 2000;
  *   watched: ¿hay algún mando conectado?  active: ¿la capa del agente está en pantalla?  onPlayback: cambió `state.playback`
  */
 function createPagePoll({ cdp, state, broadcast, watched, active = () => false, onPlayback = () => {}, dwellMs }) {
-  let busy = false, last = 0, fastUntil = 0, timer = null;
+  let last = 0, fastUntil = 0, timer = null;
+  /** @type {Promise<void> | null} */ let inflight = null;
   const pb = createPlaybackWatch({ dwellMs });
   if (state.playback === undefined) state.playback = false;
   /** @param {boolean} on */
@@ -25,9 +26,17 @@ function createPagePoll({ cdp, state, broadcast, watched, active = () => false, 
     state.playback = on;
     try { onPlayback(on); } catch {}
   }
-  async function poll() {
-    if (busy || !(watched() || active()) || !cdp.ready || !cdp.session) return;
-    busy = true; last = Date.now();
+  /** @param {boolean} [force] aunque no haya mandos ni capa @returns {Promise<void>} */
+  function poll(force = false) {
+    if (inflight) return inflight;
+    const lone = !(watched() || active());
+    if ((lone && !force) || !cdp.ready || !cdp.session) return Promise.resolve();
+    last = Date.now();
+    // una lectura suelta (sin mandos ni capa) no se compara con la última de hace rato: la reproducción se mide de cero
+    if (lone) pb.reset();
+    return (inflight = probe().finally(() => { inflight = null; }));
+  }
+  async function probe() {
     try {
       const r = await cdp.call('Runtime.evaluate', { expression: PAGE_PROBE, returnByValue: true });
       const v = r?.result?.value;
@@ -39,7 +48,7 @@ function createPagePoll({ cdp, state, broadcast, watched, active = () => false, 
       const sc = pr.scroll;                                       // sin scroll (o sin dato): null y el mando no pinta el carril
       if (JSON.stringify(sc) !== JSON.stringify(state.scroll)) { state.scroll = sc; ch = true; }
       if (ch) broadcast();
-    } catch {} finally { busy = false; }
+    } catch {}
   }
   return {
     poll,

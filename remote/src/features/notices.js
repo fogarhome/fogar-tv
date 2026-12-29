@@ -5,7 +5,10 @@
 // la sesión de voz de la tele; estos últimos solo como texto, sin voz, y nunca van a «sin ver». Los turnos de este mismo
 // aparato (`by.self === true`) ya llegan por el WebSocket (talk.js) y se descartan; un `turnId` ya tratado (se recuerdan los
 // últimos 2000, lo que guarda el búfer del gateway) también, para que un `resync` o una reanudación no lo repitan.
-// Qué hacer se decide AL `turn_start` con noticePolicy y una foto de la tele en ese momento (policyCtx); si el aviso tuvo
+// Qué hacer se decide AL `turn_start` con noticePolicy y una foto de la tele en ese momento (policyCtx), tomada después de
+// mirar la tele de verdad (refresh: el vídeo de la página, Spotify, la entrada por ADB), también sin mandos conectados;
+// esa lectura tiene un tope corto (freshMs) y, si tarda o falla, se decide con lo último que se sabe. Lo que llegue del
+// aviso mientras tanto (texto, audio, su fin) se guarda como si esperara en la cola. Si el aviso tuvo
 // que esperar en la cola, se vuelve a decidir con otra foto justo antes de salir (la tele pudo cambiar mientras: un «pon
 // Netflix» → solo tarjeta; TDT o apagada → «sin ver»). Una tarjeta no pasa a hablar al salir: su audio no se guardó.
 //   miss       → el texto se acumula y, en el turn_end, va a missed.add (si no está vacío); nada en la tele;
@@ -22,6 +25,7 @@ const { noticePolicy } = require('./notice-policy');
 
 const SEEN_MAX = 2000;                  // turnIds ya tratados que se recuerdan (los que puede repetir el búfer del gateway)
 const DUCK_WAIT_MS = 1000;              // lo más que la voz espera a que baje la música (down puede tardar ~9 s)
+const FRESH_MS = 500;                   // lo más que un aviso espera a la lectura de la tele antes de decidir
 const RATE_MS = 24;                     // muestras por ms del PCM de los avisos (24 kHz)
 const IDLE_GRACE_MS = 5000;             // tras end, si el altavoz no avisa, se da por acabado lo estimado más esto
 const TURN_IDLE_MS = 60_000;            // un turno sin eventos en esto se da por acabado (un turn_end perdido no atasca la cola)
@@ -31,8 +35,10 @@ const MAX_BUFFER = 24_000 * 2 * 120;    // bytes de audio guardados como mucho m
 /** Un aviso abierto. `voice`: null (aún no suena o ya no), 'opening' (bajando la música), 'on', 'ending' (tras end).
  * @typedef {{ id: string, conversation: string, action: Action, media: number, text: string, pcm: Buffer[], bytes: number,
  *   at: number, ended: boolean, painted: boolean, voice: null | 'opening' | 'on' | 'ending', ducked: boolean,
- *   samples: number, first: number, idleT: any, endT: any, yielded: boolean, peer: boolean, queued: boolean, saved: boolean, timer: boolean }} Item
- * `peer`: solo tarjeta y nunca a «sin ver»; `saved`: aviso guardado del gateway (say), que ya lleva su propia lista; `timer`: habla siempre */
+ *   samples: number, first: number, idleT: any, endT: any, yielded: boolean, peer: boolean, queued: boolean, saved: boolean, timer: boolean,
+ *   deciding: boolean, ready: Promise<void> }} Item
+ * `peer`: solo tarjeta y nunca a «sin ver»; `saved`: aviso guardado del gateway (say), que ya lleva su propia lista; `timer`: habla siempre;
+ * `deciding`: aún se lee la tele (todo lo que llega se guarda); `ready`: se resuelve al decidir */
 
 /**
  * @param {{
@@ -43,17 +49,18 @@ const MAX_BUFFER = 24_000 * 2 * 120;    // bytes de audio guardados como mucho m
  *   speaker: { start: () => void, write: (pcm: Buffer) => void, end: () => void, stop: () => void, onIdle?: (fn: () => void) => any },
  *   duck: { down: () => Promise<void>, up: () => Promise<void> },
  *   missed: { add: (e: { text: string, conversation: string }) => void },
- *   busy: () => boolean, log?: { info: Function, warn: Function },
+ *   busy: () => boolean, log?: { info: Function, warn: Function }, refresh?: () => Promise<any>, freshMs?: number,
  *   pollMs?: number, maxWaitMs?: number, now?: () => number, duckWaitMs?: number, turnIdleMs?: number, graceMs?: number,
  * }} deps
  */
 module.exports = function createNotices({ link, policyCtx, night, view, speaker, duck, missed, busy, log = { info() {}, warn() {} },
-  pollMs = 500, maxWaitMs = 60_000, now = Date.now, duckWaitMs = DUCK_WAIT_MS, turnIdleMs = TURN_IDLE_MS, graceMs = IDLE_GRACE_MS }) {
+  refresh = null, freshMs = FRESH_MS, pollMs = 500, maxWaitMs = 60_000, now = Date.now, duckWaitMs = DUCK_WAIT_MS, turnIdleMs = TURN_IDLE_MS, graceMs = IDLE_GRACE_MS }) {
   /** @type {Map<string, Item>} */ const items = new Map();   // abiertos: los «miss», los de la cola y el activo
   /** @type {Item[]} */ let queue = [];
   /** @type {Item | null} */ let active = null;
   /** @type {string[]} */ const seen = [];
   /** @type {any} */ let pollT = null;
+  /** @type {Promise<void>} */ let settled = Promise.resolve();   // la decisión del último aviso que llegó
   let stopped = false;
 
   /** @param {string} k @param {...any} a */
@@ -72,13 +79,13 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     it.ducked = false;
     try { Promise.resolve(duck.up()).catch(e => log.warn('avisos: duck.up con error', e)); } catch (e) { log.warn('avisos: duck.up con error', e); }
   }
-  /** Espera a `f()` como mucho duckWaitMs (si tarda más, se sigue igual). @param {() => Promise<void>} f */
-  function capped(f) {
+  /** Espera a `f()` como mucho `ms` (si tarda más o falla, se sigue igual). @param {() => Promise<any>} f @param {number} ms @param {string} what */
+  function capped(f, ms, what) {
     /** @type {any} */ let t = null;
-    const cap = new Promise(r => { t = setTimeout(r, duckWaitMs); if (t.unref) t.unref(); });
+    const cap = new Promise(r => { t = setTimeout(r, ms); if (t.unref) t.unref(); });
     /** @type {Promise<void>} */ let p;
     try { p = Promise.resolve(f()); } catch (e) { p = Promise.reject(e); }
-    p = p.catch(e => log.warn('avisos: duck.down con error', e));
+    p = p.catch(e => log.warn(`avisos: ${what} con error`, e));
     return Promise.race([p, cap]).finally(() => clearTimeout(t));
   }
 
@@ -117,7 +124,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
       for (const b of held) write(it, b);
       if (it.ended) closeVoice(it);
     };
-    if (it.action === 'speak-duck') { it.ducked = true; capped(() => duck.down()).then(go); } else go();
+    if (it.action === 'speak-duck') { it.ducked = true; capped(() => duck.down(), duckWaitMs, 'duck.down').then(go); } else go();
   }
 
   /** Fin del turno con voz: el altavoz vacía lo que le queda y avisa con onIdle (si no, por tiempo). @param {Item} it */
@@ -232,6 +239,7 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
   function onEnd(it) {
     it.ended = true;
     clearTimeout(it.idleT);
+    if (it.deciding) return;                             // se trata al decidir
     if (it.action === 'miss') { toMissed(it); return; }
     if (active === it) endActive(it);
     else pump();                                         // en la cola: se trata al llegarle el turno
@@ -250,29 +258,42 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     admit({ id, conversation: typeof ev.conversation === 'string' ? ev.conversation : '', peer });
   }
 
-  /** Un aviso nuevo: se decide qué hacer con él y entra en la cola.
-   *  @param {{ id: string, conversation: string, peer: boolean, saved?: boolean, timer?: boolean }} o @returns {Item | null} */
+  /** Un aviso nuevo: se apunta ya (lo que llegue de él se guarda), se mira la tele de verdad (con tope) y se decide qué
+   *  hacer con él. Sin `refresh`, se decide al momento.
+   *  @param {{ id: string, conversation: string, peer: boolean, saved?: boolean, timer?: boolean }} o @returns {Item} */
   function admit({ id, conversation, peer, saved = false, timer = false }) {
     remember(id);
-    const d = decide(timer);
-    /** @type {Action} */ let action = d ? d.action : 'miss';
-    const media = d ? d.media : 0;
-    if (peer) {                                          // otro aparato: solo texto y solo si Fogar TV está delante
-      if (action === 'miss') return null;
-      action = 'card';
-    }
     /** @type {Item} */
-    const it = { id, conversation, action, media, text: '', pcm: [], bytes: 0,
+    const it = { id, conversation, action: 'miss', media: 0, text: '', pcm: [], bytes: 0,
       at: now(), ended: false, painted: false, voice: null, ducked: false, samples: 0, first: 0, idleT: null, endT: null, yielded: false,
-      peer, queued: false, saved, timer };
+      peer, queued: false, saved, timer, deciding: true, ready: Promise.resolve() };
     items.set(id, it);
     touch(it);
-    log.info(`avisos: ${saved ? 'aviso guardado' : peer ? 'turno de otro aparato' : 'aviso'} ${id} → ${action}`);
-    if (action !== 'miss') {
-      queue.push(it); pump();
-      if (queue.includes(it)) it.queued = true;          // espera: al salir se vuelve a decidir (si no, ya se decidió ahora)
+    if (!refresh) settle(it);
+    else {   // en orden de llegada aunque una lectura acabe antes que la del aviso anterior
+      it.ready = Promise.all([capped(refresh, freshMs, 'lectura de la tele'), settled]).then(() => settle(it))
+        .catch(e => log.warn('avisos: no se pudo decidir', e));
+      settled = it.ready;
     }
     return it;
+  }
+
+  /** Decide con la foto de ahora qué hace el aviso y lo pone en la cola (o a «sin ver»). @param {Item} it */
+  function settle(it) {
+    it.deciding = false;
+    if (stopped || items.get(it.id) !== it) return;      // quitado mientras se leía la tele (turn_error, close, stop)
+    const d = decide(it.timer);
+    /** @type {Action} */ let action = d ? d.action : 'miss';
+    if (it.peer) {                                       // otro aparato: solo texto y solo si Fogar TV está delante
+      if (action === 'miss') { drop(it); it.ended = true; return; }
+      action = 'card';
+    }
+    it.action = action; it.media = d ? d.media : 0;
+    if (!voiceful(it)) { it.pcm = []; it.bytes = 0; }
+    log.info(`avisos: ${it.saved ? 'aviso guardado' : it.peer ? 'turno de otro aparato' : 'aviso'} ${it.id} → ${action}`);
+    if (action === 'miss') { if (it.ended) toMissed(it); return; }
+    queue.push(it); pump();
+    if (queue.includes(it)) it.queued = true;            // espera: al salir se vuelve a decidir (si no, ya se decidió ahora)
   }
 
   /** Quita un aviso sin dejar nada a medias: lo que suene se corta y su tarjeta se va. @param {Item} it */
@@ -294,7 +315,8 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
     const turnId = 'n:' + id;
     if (stopped || seen.includes(turnId)) return;
     const it = admit({ id: turnId, conversation, peer: silent, saved: true, timer: timer && !silent });
-    if (!it) return;
+    await it.ready;                                      // hay que saber si habla antes de pedir la voz
+    if (it.ended && items.get(turnId) !== it) return;    // otro aparato sin Fogar TV delante, o quitado mientras
     onEvent({ type: 'token', turnId, text });
     if (voiceful(it)) {
       try {
@@ -319,7 +341,9 @@ module.exports = function createNotices({ link, policyCtx, night, view, speaker,
         return;
       case 'audio': {
         touch(it);
-        if (!voiceful(it) || !Buffer.isBuffer(ev.pcm) || !ev.pcm.length) return;
+        if (!Buffer.isBuffer(ev.pcm) || !ev.pcm.length) return;
+        if (it.deciding) { if (it.bytes + ev.pcm.length <= MAX_BUFFER) { it.pcm.push(ev.pcm); it.bytes += ev.pcm.length; } return; }
+        if (!voiceful(it)) return;
         if (active === it) {
           if (it.voice === 'on') write(it, ev.pcm);
           else if (it.voice === null) { it.pcm.push(ev.pcm); openVoice(it); }
