@@ -7,6 +7,18 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { WebSocket } = require('ws');
 const { send, TYPES, isLocalTV } = require('../transport/http-util');
+const { POLICIES } = require('../auth/permissions');
+const { publicHost } = require('../auth/redact');
+
+const NO_HTML = 'Solo el administrador puede poner HTML propio';
+const stagePerm = (/** @type {any} */ P) => POLICIES.stage(P);
+/** Diapositivas con `html` (va tal cual a la página) de quien no es admin. @param {any} m @param {any} P */
+const ownHtml = (m, P) => (!P.admin && m && m.data && Array.isArray(m.data.slides) && m.data.slides.some((/** @type {any} */ x) => x && typeof x === 'object' && 'html' in x) ? NO_HTML : null);
+// quien no es admin: las imágenes de las diapositivas, de webs públicas por https (no de casa ni de este equipo)
+const NO_IMG = 'Las imágenes tienen que ser de una web pública (https)';
+/** @param {any} m @param {any} P */
+const homeImg = (m, P) => (!P.admin && m && m.data && Array.isArray(m.data.slides) && m.data.slides.some((/** @type {any} */ x) => x && typeof x === 'object' && x.image != null
+  && !(() => { try { const u = new URL(String(x.image)); return u.protocol === 'https:' && publicHost(u.hostname); } catch { return false; } })()) ? NO_IMG : null);
 const { STAGE_CSP } = require('../transport/static');
 
 /**
@@ -144,9 +156,10 @@ module.exports = function createStage({ cdp, state, cfg, nav }) {
     leave() { stage.kind = null; clearTimeout(stage.timer); },
     /** @type {import('../transport/commands').Command[]} */
     commands: [
-      { t: 'present', perm: 'stage', run: m => present(m) },
-      { t: 'show', perm: 'stage', run: m => show(m) },
-      { t: 'stage', perm: 'stage', run: m => stageUpdate(m) },
+      // HTML propio en el origen de la tele, solo un admin (como el agente, que solo pone plantillas sin html)
+      { t: 'present', perm: (m, P) => stagePerm(P) || ownHtml(m, P) || homeImg(m, P), run: m => present(m) },
+      { t: 'show', perm: (m, P) => stagePerm(P) || (P.admin ? null : NO_HTML), run: m => show(m) },
+      { t: 'stage', perm: (m, P) => stagePerm(P) || ownHtml(m, P) || homeImg(m, P), run: m => stageUpdate(m) },
       { t: 'close', perm: 'stage', run: () => stageClose() },
       { t: 'toast', perm: 'stage', run: m => toast(m) },
     ],

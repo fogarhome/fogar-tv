@@ -283,9 +283,9 @@ module.exports = function createKeyboard({ cdp, log, clients, devOf }) {
     focus: () => tvFocus,
     /** @type {import('../transport/commands').Command[]} */
     commands: [
-      { t: 'key', run: async m => { const w = fieldBefore(); if (w) await w; return key(String(m.k)); } }, // lo escrito antes, primero
-      { t: 'text', run: m => { cdp.fire('Input.insertText', { text: String(m.v ?? '').slice(0, 2000) }); return { ok: 1 }; } },
-      { t: 'field', run: (m, { ws }) => field(m, ws) },
+      { t: 'key', perm: 'web', run: async m => { const w = fieldBefore(); if (w) await w; return key(String(m.k)); } }, // lo escrito antes, primero
+      { t: 'text', perm: 'web', run: m => { cdp.fire('Input.insertText', { text: String(m.v ?? '').slice(0, 2000) }); return { ok: 1 }; } },
+      { t: 'field', perm: 'web', run: (m, { ws }) => field(m, ws) },
       { t: 'focus', quiet: true, run: async (m, { ws }) => { // el mando avisa al abrir o cerrar el teclado; va lo guardado y, si la web ha cambiado el campo, llega otro aviso
       if (ws && typeof m.open === 'boolean') ws.kbOpen = m.open;
       if (!ws || ws.kbOpen) await focusRefresh();               // primero se mira el campo: así no va un valor viejo

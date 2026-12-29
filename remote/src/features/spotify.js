@@ -9,6 +9,9 @@ const { WebSocket } = require('ws');
 const { readJson, writeJson } = require('../core/json-store');
 const { send, TYPES } = require('../transport/http-util');
 
+// la colección del titular («me gusta»): biblioteca, como las listas (lo mismo que niega tv_spotify del agente)
+const LIB_URI = /^(liked$|spotify:collection|spotify:user:)/;
+
 /**
  * @param {{
  *   cdp: { call: Function, session: string | null },
@@ -22,13 +25,14 @@ const { send, TYPES } = require('../transport/http-util');
 module.exports = function createSpotify({ cdp, cfg, log, clients, idle, tvAudio = null }) {
   const CFG = cfg;
   // Spotify: spotifyd (SP_DEVICE) es el dispositivo Spotify Connect; se controla con la API web de Spotify (app propia, PKCE).
-  // Los tokens se guardan en ./spotify.json (0600). Conexión: abrir /spotify/login?t=TOKEN desde cualquier dispositivo de la red.
+  // Los tokens se guardan en ./spotify.json (0600). Conexión: abrir /spotify/login?t=TOKEN desde el mando de un admin.
   const SP_FILE = CFG.FILES.spotify;
   const { SP_DEVICE, PUBLIC_URL, DEBUG } = CFG;
   const SP_SCOPE = 'user-read-playback-state user-modify-playback-state user-read-currently-playing ' +
     'user-read-recently-played playlist-read-private playlist-read-collaborative user-library-read user-library-modify';
   const spImg = (list, want) => { const s = [...(list || [])].sort((a, b) => (a.width || 0) - (b.width || 0)); return (s.find(i => (i.width || 0) >= want) || s[s.length - 1] || {}).url || null; };
   let spMeId = '';
+  /** @type {Promise<void> | null} */ let restarting = null;   // el reinicio del altavoz en curso
   async function spMe() { if (!spMeId) spMeId = (await spApi('GET', '/me')).id; return spMeId; }
   const spHasScopes = () => !!sp.scope && SP_SCOPE.split(' ').every(x => sp.scope.split(' ').includes(x));
   let sp = readJson(SP_FILE, {}) || {};
@@ -136,9 +140,11 @@ module.exports = function createSpotify({ cdp, cfg, log, clients, idle, tvAudio 
         return { connected: true, device: dev ? { name: dev.name, active: dev.is_active, volume: dev.volume_percent } : null, ...spInfoNow(await spNow.poll(3000)) };
       }
       // spotifyd a veces sigue vivo sin sesión tras un corte de red y Spotify deja de verlo: el mando ofrece reiniciarlo (siempre a mano)
-      if (a === 'restart') {
-        await new Promise((res, rej) => execFile('systemctl', ['--user', 'restart', 'fogar-tv-spotify'], { timeout: 15000 }, (e, _o, se) => (e ? rej(new Error('no he podido reiniciar el altavoz: ' + String(se || e.message).trim())) : res(null))));
-        log.info('spotify: altavoz reiniciado desde el mando');
+      if (a === 'restart') {                            // uno a la vez: quien lo pide mientras dura espera al mismo
+        restarting ||= new Promise((res, rej) => execFile('systemctl', ['--user', 'restart', 'fogar-tv-spotify'], { timeout: 15000 }, (e, _o, se) => (e ? rej(new Error('no he podido reiniciar el altavoz: ' + String(se || e.message).trim())) : res(null))))
+          .then(() => log.info('spotify: altavoz reiniciado desde el mando'))
+          .finally(() => { restarting = null; });
+        await restarting;
         return { ok: 1 };
       }
       const noDev = ['now', 'queue', 'playlists', 'playlist', 'recent'].includes(a); // lecturas: no necesitan el altavoz
@@ -328,9 +334,10 @@ module.exports = function createSpotify({ cdp, cfg, log, clients, idle, tvAudio 
     changed(url) { if (cdp.session && /^https:\/\/open\.spotify\.com\//.test(url) && !CFG.SPOTIFY_BANNER) spotifyRetouch(false); },
   };
 
-  // permisos: la biblioteca es privada y pedir canciones depende del modo de música del dispositivo
+  // permisos: la biblioteca es privada (también sus «me gusta» puestos con uri) y pedir canciones depende del modo de música
   const spotifyPerm = (m, P) => {
-    if (['playlists', 'playlist', 'recent', 'like'].includes(m.a) && !P.library) return 'La biblioteca de Spotify es privada';
+    const lib = ['playlists', 'playlist', 'recent', 'like'].includes(m.a) || (m.a === 'uri' && LIB_URI.test(String(m.uri || '').trim()));
+    if (lib && !P.library) return 'La biblioteca de Spotify es privada';
     if (['uri', 'search_play', 'queue_add'].includes(m.a) && P.music === 'off') return 'Pedir canciones no está permitido';
     return null;
   };
@@ -354,7 +361,7 @@ module.exports = function createSpotify({ cdp, cfg, log, clients, idle, tvAudio 
   ];
 
   /**
-   * Rutas HTTP para conectar la cuenta: /spotify/login?t=TOKEN (cualquier dispositivo de la red con token) lleva a
+   * Rutas HTTP para conectar la cuenta: /spotify/login?t=TOKEN (el token de un admin) lleva a
    * Spotify, y /spotify/callback vuelve de allí (se valida con `state`).
    * @param {{ blocked: (ip: string) => boolean, fail: (ip: string) => void, okToken: (t: any) => boolean }} auth
    */

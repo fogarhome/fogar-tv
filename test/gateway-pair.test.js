@@ -125,7 +125,7 @@ test('redeem sin token en la respuesta da «El gateway no ha devuelto la clave»
 
 const wellKnown = () => ({ ok: true, json: async () => ({ service: 'fogar-gateway', version: '5.1.0', instance_id: 'i' }) });
 
-test('probe prueba https antes que http en un host que no es loopback y da wss', async () => {
+test('probe de un nombre de otro equipo prueba solo https y da wss; sin https no cae a http en claro', async () => {
   const urls = [];
   const fetchImpl = async u => { urls.push(u); return String(u).startsWith('https:') ? wellKnown() : { ok: false }; };
   const g = await discover.probe('green-house:8004', { fetchImpl });
@@ -135,14 +135,17 @@ test('probe prueba https antes que http en un host que no es loopback y da wss',
   urls.length = 0;
   const onlyHttp = async u => { urls.push(u); if (String(u).startsWith('https:')) throw new Error('tls'); return wellKnown(); };
   const h = await discover.probe('green-house:8004', { fetchImpl: onlyHttp });
-  assert.deepEqual(urls, ['https://green-house:8004/.well-known/fogar-gateway', 'http://green-house:8004/.well-known/fogar-gateway']);
-  assert.equal(h.ws, 'ws://green-house:8004/ws/stream');
+  assert.deepEqual(urls, ['https://green-house:8004/.well-known/fogar-gateway']);
+  assert.equal(h, null);
+  urls.length = 0; // escrito con http:// a propósito, sí
+  assert.equal((await discover.probe('http://green-house:8004', { fetchImpl: onlyHttp })).ws, 'ws://green-house:8004/ws/stream');
+  assert.deepEqual(urls, ['http://green-house:8004/.well-known/fogar-gateway']);
 });
 
-test('probe de un nombre sin esquema ni puerto sigue el orden del contrato (5.2.1: 8444…18443; 5.2.0: 443, 8443; 5.1: 8004 https y http)', async () => {
+test('probe de un nombre sin esquema ni puerto sigue el orden del contrato (5.2.1: 8444…18443; 5.2.0: 443, 8443; 5.1: 8004 https; http en claro, no)', async () => {
   const wk = '/.well-known/fogar-gateway';
   const all = ['8444', '8445', '9443', '10443', '18443'].map(p => `https://x.ts.net:${p}${wk}`)
-    .concat(['https://x.ts.net' + wk, 'https://x.ts.net:8443' + wk, 'https://x.ts.net:8004' + wk, 'http://x.ts.net:8004' + wk]);
+    .concat(['https://x.ts.net' + wk, 'https://x.ts.net:8443' + wk, 'https://x.ts.net:8004' + wk]);
   const urls = [];
   const fetchImpl = ok => async u => { urls.push(u); return ok(String(u)) ? wellKnown() : { ok: false }; };
   const g = await discover.probe('x.ts.net', { fetchImpl: fetchImpl(() => true) });
@@ -161,18 +164,21 @@ test('probe de un nombre sin esquema ni puerto sigue el orden del contrato (5.2.
   assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.includes(':8004')) })).http, 'https://x.ts.net:8004');
   assert.deepEqual(urls, all.slice(0, 8));
   urls.length = 0;
-  assert.equal((await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.startsWith('http:')) })).http, 'http://x.ts.net:8004');
+  assert.equal(await discover.probe('x.ts.net', { fetchImpl: fetchImpl(u => u.startsWith('http:')) }), null);
   assert.deepEqual(urls, all);
   urls.length = 0; // el puerto configurado (TV_GATEWAY_PORT) sustituye al 8004
   await discover.probe('x.ts.net', { port: 9000, fetchImpl: fetchImpl(() => false) });
   assert.deepEqual(urls.map(u => u.replace(wk, '')), ['8444', '8445', '9443', '10443', '18443'].map(p => `https://x.ts.net:${p}`)
-    .concat(['https://x.ts.net', 'https://x.ts.net:8443', 'https://x.ts.net:9000', 'http://x.ts.net:9000']));
+    .concat(['https://x.ts.net', 'https://x.ts.net:8443', 'https://x.ts.net:9000']));
 });
 
-test('probe de una IP sin esquema ni puerto prueba https:8004 y http:8004, como antes', async () => {
+test('probe de una IP de la tailnet sin esquema ni puerto prueba https:8004 y http:8004, como antes; una IP de la LAN, solo https', async () => {
   const urls = [];
   await discover.probe('100.64.0.7', { fetchImpl: async u => { urls.push(u); return { ok: false }; } });
   assert.deepEqual(urls, ['https://100.64.0.7:8004/.well-known/fogar-gateway', 'http://100.64.0.7:8004/.well-known/fogar-gateway']);
+  urls.length = 0;
+  await discover.probe('192.168.1.20', { fetchImpl: async u => { urls.push(u); return { ok: false }; } });
+  assert.deepEqual(urls, ['https://192.168.1.20:8004/.well-known/fogar-gateway']);
 });
 
 test('probe en 127.0.0.1 y localhost solo prueba http', async () => {

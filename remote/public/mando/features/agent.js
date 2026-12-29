@@ -223,10 +223,10 @@ function stop() {
 
 // ── avisos de Fogar que la tele no pudo enseñar (sin ver): un icono junto al acceso al agente, sin palabras; al tocarlo, la
 // lista (texto y hora) con «Descartar»; los guardados del gateway (con `id`) llevan además «Hecho» y «Posponer 10 minutos». El estado de la tele trae solo `unseen` (booleano); el texto sale de la orden `missed`
-let unseen = false, perm = '';                           // hay avisos sin ver y el permiso del agente de este móvil
+let unseen = false, perm = '', guest = false;                         // hay avisos sin ver y el permiso del agente de este móvil
 /** El indicador, solo con avisos y con permiso del agente (el resto del agente se oculta con P.agent === 'off').
  *  @param {boolean | undefined} un @param {string} [p] */
-export function paintUnseen(un, p = perm) { $('#avI').hidden = !(un === true && p !== 'off'); }
+export function paintUnseen(un, p = perm) { $('#avI').hidden = !(un === true && p !== 'off' && !guest); }   // los avisos son de la casa: no para invitados
 const NONE = 'Nada pendiente. Aquí saldrán los mensajes de Fogar que no viste.';
 /** @type {string[]} */ let shown = [];                  // los guardados a la vista: «Descartar» no da por visto uno que llegó después
 function emptyList(t) { const box = $('#avL'); box.textContent = ''; box.append(el('div', 'spEmpty', t)); $('#avSeen').hidden = true; }
@@ -307,7 +307,7 @@ export const agent = {
   clicks: { ag: () => openSheet('agS'), av: () => openSheet('avS') },
   init() {
     on('state', st => { unseen = !!(st && st.unseen === true); paintUnseen(unseen); });
-    on('me', j => { perm = (j && j.perms && j.perms.agent) || ''; paintUnseen(unseen); });
+    on('me', j => { perm = (j && j.perms && j.perms.agent) || ''; guest = !!j && j.role === 'guest'; paintUnseen(unseen); });
     $('#avSeen').addEventListener('click', () => { buzz(8); discardMissed(); });
     const agin = $('#agin');
     stage('idle');

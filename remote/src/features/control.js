@@ -3,6 +3,10 @@
 // Capacidad «control»: lo que hace un mando de toda la vida sobre la página de la tele. Navegar (con la dirección
 // saneada), historial, reproducir/pausar y saltar en el vídeo, volumen de PipeWire, pulsar por texto o coordenadas,
 // listar enlaces y capturar la pantalla. Cada orden lleva su permiso al lado.
+const { publicUrlError, accountPage, safeUrl } = require('../auth/redact');
+const { isGateway } = require('../auth/permissions');
+
+const PERSONAL = 'Esta página es personal';
 
 /** La capa del agente deja pasar el puntero (o deja de hacerlo). @param {boolean} on */
 const AGENT_PASS = on => `window.TVAgent&&window.TVAgent.pass&&window.TVAgent.pass(${on})`;
@@ -11,7 +15,7 @@ const AGENT_PASS = on => `window.TVAgent&&window.TVAgent.pass&&window.TVAgent.pa
  * @param {{
  *   cdp: { call: Function }, state: any, broadcast: () => void, key: (k: string) => any,
  *   audio: { read: Function, toggleMute: Function, step: Function, set: Function },
- *   cfg: { HOME_URL: string, SELF: string }, leaveStage: () => void,
+ *   cfg: { HOME_URL: string, SELF: string, PUBLIC_URL?: string }, leaveStage: () => void,
  *   onLayout?: (url: string, layout: string) => void, onReload?: () => void, onNavigate?: () => void,
  *   netflix?: { isNetflix: (u: string) => boolean, open: (m: { url: string }) => Promise<any>, leave: () => Promise<void> },
  * }} deps   netflix: Netflix va en su propia pestaña (src/features/netflix.js); el resto de webs, en la de siempre
@@ -22,6 +26,8 @@ const AGENT_PASS = on => `window.TVAgent&&window.TVAgent.pass&&window.TVAgent.pa
  */
 module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg, leaveStage, onLayout = () => {}, onReload = () => {}, onNavigate = () => {}, netflix }) {
   const { HOME_URL, SELF } = cfg;
+  // la dirección pública del mando (Tailscale Serve/Funnel) también es este equipo
+  const selfHosts = new Set([SELF, cfg.PUBLIC_URL].filter(Boolean).map(u => { try { return new URL(String(u)).hostname.toLowerCase(); } catch { return ''; } }).filter(Boolean));
   function normUrl(s) {
     s = s.trim();
     if (!s || s.length > 2000) return null;
@@ -73,17 +79,18 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
     const v = await audio.read();
     if (v) { state.vol = v.vol; state.muted = v.muted; }
   }
-  let volQ = 0, volRun = false;
+  let volQ = 0, volRun = false, volMaxQ = 100;   // el lote de pulsaciones lleva el tope más bajo de quien ha pulsado
   /** @param {any} d @param {number} [max] */
-  async function vol(d, max) {
+  async function vol(d, max = 100) {
     if (d === 'mute') { await audio.toggleMute(); await volRead(); broadcast(); return { vol: state.vol, muted: state.muted }; }
     volQ += d === 'up' ? 1 : d === 'down' ? -1 : 0;
+    volMaxQ = Math.min(volMaxQ, max);
     if (!volRun) {
       volRun = true;
       try {
         while (volQ) {
-          const n = volQ; volQ = 0;
-          await audio.step(n, max);
+          const n = volQ, m = volMaxQ; volQ = 0; volMaxQ = 100;
+          await audio.step(n, m);
         }
         await volRead();
       } finally { volRun = false; }
@@ -165,13 +172,29 @@ module.exports = function createControl({ cdp, state, broadcast, key, audio, cfg
   /** @type {import('../transport/commands').Command[]} */
   const commands = [
     // webs y navegación
-    { t: 'nav', perm: 'web', run: m => nav(m.url, m.layout) },
-    { t: 'links', perm: 'web', run: m => links(m.text) },
-    { t: 'clicktext', perm: 'web', run: m => clickText(m.text) },
+    // quien no es admin, solo webs públicas (la misma regla que tv_open del agente, que ya la pasó en su herramienta)
+    { t: 'nav', perm: 'web', run: async (m, ctx) => {
+      const u = normUrl(String(m.url || ''));
+      if (u && u !== HOME_URL && !ctx.P.admin && !isGateway(ctx.dev) && (await publicUrlError(u, { selfHosts }))) return { error: 'Esa dirección no se puede abrir desde aquí' };
+      return nav(m.url, m.layout);
+    } },
+    // quien no es admin no lee una página de cuenta, y los enlaces le llegan sin query ni `#` (como tv_links del agente)
+    { t: 'links', perm: 'web', run: async (m, ctx) => {
+      if (ctx.P.admin) return links(m.text);
+      if (accountPage(state.url)) return { error: PERSONAL };
+      const r = await links(m.text);
+      if (accountPage(state.url)) return { error: PERSONAL };
+      if (!Array.isArray(r.items)) return r;
+      return { ...r, items: r.items.map((/** @type {any} */ it) => ({ ...it, href: safeUrl(it.href) })) };
+    } },
+    { t: 'clicktext', perm: (m, P) => (!P.web ? 'Abrir webs no está permitido' : !P.admin && accountPage(state.url) ? PERSONAL : null), run: async (m, ctx) => {
+      const r = await clickText(m.text);
+      return ctx.P.admin || !r.clicked ? r : { clicked: { ...r.clicked, href: safeUrl(r.clicked.href) } };
+    } },
     { t: 'click', perm: 'web', run: m => clickAt(m.x, m.y) },
     { t: 'home', run: () => nav(HOME_URL) },
-    { t: 'back', run: () => hist(-1) },
-    { t: 'forward', run: () => hist(1) },
+    { t: 'back', perm: 'web', run: () => hist(-1) },
+    { t: 'forward', perm: 'web', run: () => hist(1) },
     { t: 'reload', run: async () => { await cdp.call('Page.reload', {}); onReload(); return { ok: 1 }; } },
     { t: 'shot', perm: 'adminQuiet', run: m => shot(m) },
     // reproducción y volumen

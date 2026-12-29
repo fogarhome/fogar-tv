@@ -9,7 +9,7 @@
 const { check } = require('../auth/permissions');
 
 /**
- * @typedef {{ dev: any, ws?: any, P: import('../auth/permissions').Perms }} Ctx
+ * @typedef {{ dev: any, ws?: any, P: import('../auth/permissions').Perms, asker?: any }} Ctx
  * @typedef {{ t: string, perm?: string | ((m: any, P: any, ctx: Ctx) => string | null | undefined),
  *             clamp?: (m: any, P: any, ctx: Ctx) => any, quiet?: boolean, run: (m: any, ctx: Ctx) => any }} Command
  */
@@ -32,14 +32,15 @@ function createCommands({ permsOf, onUse = () => {}, log = { debug() {} } }) {
 
   /**
    * @param {any} m
-   * @param {{ dev?: any, ws?: any, quiet?: boolean }} [where]  quiet: al registro solo el tipo (órdenes del agente por el gateway)
+   * @param {{ dev?: any, ws?: any, quiet?: boolean, perms?: any, asker?: any }} [where]  quiet: al registro solo el tipo (órdenes del agente por el gateway);
+   *   perms: los permisos ya decididos (el agente en el turno de otro dispositivo); si no, los de `dev`
    */
-  async function dispatch(m, { dev = null, ws, quiet = false } = {}) {
+  async function dispatch(m, { dev = null, ws, quiet = false, perms = null, asker = null } = {}) {
     if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
     const c = reg.get(m.t);
-    const P = permsOf(dev);
+    const P = perms || permsOf(dev);
     /** @type {Ctx} */
-    const ctx = { dev, ws, P };
+    const ctx = { dev, ws, P, asker };   // asker: el aparato del mando en cuyo turno actúa el agente
     if (c) {
       const no = check(c.perm || 'any', m, P, ctx);
       if (no) return no;

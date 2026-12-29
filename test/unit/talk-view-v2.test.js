@@ -163,12 +163,12 @@ test('fichas sin result: dejan de girar al cerrar (done, error/down), al Parar y
   v.turn('panel'); v.you('abre', true); v.tool(card('c1')); v.fogar('Hecho.'); v.done(); await step(t);
   s = last(cdp);
   assert.deepEqual([s.state, statuses(s)], ['done', [['ok']]]);
-  // Parar con la ficha en marcha y pedir otra cosa: el turno anterior no gira
+  // Parar con la ficha en marcha y pedir otra cosa: la capa se cerró, así que lo anterior no vuelve a la página
   ({ cdp, v } = make());
   v.turn('panel'); v.you('abre', true); v.tool(card('c1'));
   v.hide(); v.turn('panel'); v.you('otra', true); await step(t);
   s = last(cdp);
-  assert.deepEqual([s.state, statuses(s)], ['think', [['ok'], []]]);
+  assert.deepEqual([s.state, statuses(s)], ['think', [[]]]);
   // interrumpir (turn() nuevo sin done ni hide): lo archivado tampoco
   ({ cdp, v } = make());
   v.turn('panel'); v.you('abre', true); v.tool(card('c1'));

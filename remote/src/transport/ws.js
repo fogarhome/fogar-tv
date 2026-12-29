@@ -4,7 +4,7 @@
 // del escenario, sin token pero solo desde el propio Chrome). En /ws, además de órdenes JSON, llegan líneas cortas:
 // «p<ts>» (eco para medir latencia) y las del puntero («m dx dy», «w dx dy», «c 1», «b 1 1»…).
 const { WebSocketServer, WebSocket } = require('ws');
-const { clientIp, isLocalTV, cookieTok } = require('./http-util');
+const { clientIp, isLocalTV, cookieTok, sameOrigin, homeHost } = require('./http-util');
 
 const OPTS = { noServer: true, perMessageDeflate: false, maxPayload: 64 * 1024 };
 
@@ -18,7 +18,7 @@ function createWs() {
    * @param {{
    *   log: { info: Function },
    *   limiter: { blocked: (ip: string) => boolean, fail: (ip: string) => void },
-   *   auth: { okToken: (t: any) => boolean, tokenDev: (t: any) => any },
+   *   auth: { okToken: (t: any) => boolean, tokenDev: (t: any) => any, isMaster: (t: any) => boolean },
    *   run: (m: any, ws: any) => Promise<any>,
    *   local: Record<string, (req: any, socket: any, head: any) => void>,   // canales de la tele: ruta -> upgrade
    *   onStageSocket: (ws: any) => void,
@@ -26,6 +26,7 @@ function createWs() {
    *   greet: (ws: any) => any[],                                           // mensajes al conectarse un mando
    *   onBinary?: (buf: Buffer, ws: any) => void,                           // audio del mando (voz)
    *   onClose?: (ws: any) => void,                                         // un mando se cierra
+   *   hosts?: Set<string>,                                                 // nombres de fuera admitidos (la dirección pública)
    * }} d
    */
   function wire(d) {
@@ -37,6 +38,7 @@ function createWs() {
       ws.on('error', () => {});
       ws.on('close', () => { if (d.onClose) d.onClose(ws); });
       ws.on('message', (data, isBinary) => {
+        if (ws.readyState !== WebSocket.OPEN) return;                    // cerrándose (retirado, caducado): nada tiene efecto
         if (isBinary) return void (d.onBinary && d.onBinary(Buffer.isBuffer(data) ? data : Buffer.concat(/** @type {Buffer[]} */ (data)), ws));
         const s = data.toString();
         const c = s.charCodeAt(0);
@@ -54,18 +56,19 @@ function createWs() {
     });
     return function onUpgrade(req, socket, head) {
       const ip = clientIp(req);
-      const url = new URL(req.url, 'http://x');
+      let url; try { url = new URL(req.url, 'http://x'); } catch { return socket.destroy(); }
+      if (!homeHost(req, d.hosts)) return socket.destroy();
       if (local[url.pathname]) {
-        if (!isLocalTV(req)) return socket.destroy();
+        if (!isLocalTV(req) || !sameOrigin(req)) return socket.destroy();   // solo las páginas de la propia tele
         return local[url.pathname](req, socket, head);
       }
       if (d.limiter.blocked(ip) || url.pathname !== '/ws') return socket.destroy();
-      const tok = url.searchParams.get('t') || cookieTok(req);
-      if (!d.auth.okToken(tok)) {
+      const tok = url.searchParams.get('t') || (sameOrigin(req) ? cookieTok(req) : '');   // la cookie, solo desde el propio mando
+      const dev = d.auth.okToken(tok) ? d.auth.tokenDev(tok) : null;   // una sola vez: si caduca entre medias no queda como maestro
+      if (!dev && !d.auth.isMaster(tok)) {
         d.limiter.fail(ip);
         return wss.handleUpgrade(req, socket, head, ws => ws.close(4001, 'token'));
       }
-      const dev = d.auth.tokenDev(tok);
       wss.handleUpgrade(req, socket, head, ws => { ws.devId = dev ? dev.id : null; wss.emit('connection', ws, req); });
     };
   }

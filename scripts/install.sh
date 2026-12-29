@@ -173,7 +173,7 @@ else
   if [ $DRY = 1 ]; then
     printf '  [simulado] cd %s && npm ci --omit=dev\n' "$APP/remote"
   else
-    (cd "$APP/remote" && npm ci --omit=dev --no-audit --no-fund)
+    (cd "$APP/remote" && npm ci --omit=dev --ignore-scripts --no-audit --no-fund)   # ninguna dependencia necesita los suyos
     mkdir -p "$(dirname "$stamp")"
     printf '%s omit=dev\n' "$lock_sum" >"$stamp"
     ok "npm ci --omit=dev hecho"

@@ -101,7 +101,7 @@ test('traduce los mensajes', async () => {
     assert.deepEqual(evs.slice(0, 5), [
       { type: 'partial', text: 'ho' },
       { type: 'final', text: 'hola' },
-      { type: 'turn_start', turnId: 't-1', seq: 7 },
+      { type: 'turn_start', turnId: 't-1', seq: 7, origin: 'user', self: true },
       { type: 'token', turnId: 't-1', text: 'Vale' },
       { type: 'turn_error', turnId: 't-1', message: 'turn_timeout' },
     ]);

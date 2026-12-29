@@ -2,7 +2,7 @@
 // @ts-check
 // Avisos sin ver: un aviso del agente que la tele no pudo enseñar (otra fuente, apagada, ADB ilegible) se guarda aquí
 // hasta que alguien lo mira desde el mando. Solo { text, at, conversation }, los 5 últimos y 24 h, en el directorio de
-// estado (0600, nunca en git). El texto solo sale por la orden `missed:list` (permiso agent): ni en el estado público,
+// estado (0600, nunca en git). El texto solo sale por la orden `missed:list` (agente, y no a invitados): ni en el estado público,
 // que ve cualquier mando, ni en el registro (solo cuentas).
 // La orden `missed` junta con ellos los avisos guardados del gateway (`saved`, features/saved.js), que llevan `id` y se atienden
 // de uno en uno: done (hecho) y snooze (10 minutos), con el aviso en `notice` (`id` es el número del mensaje del mando).
@@ -44,7 +44,9 @@ function createMissed({ store, now = Date.now, onChange = () => {}, log = { warn
     add, list, count, seen,
     /** @type {import('../transport/commands').Command[]} */
     commands: [
-      { t: 'missed', perm: 'agent', quiet: true, run: async m => {
+      // los avisos son de la casa: un invitado no los lee ni los da por vistos
+      { t: 'missed', perm: (m, P, ctx) => (P.agent === 'off' ? 'El agente no está disponible para ti' : !P.admin && ctx && (ctx.asker || ctx.dev)?.role === 'guest' ? 'Los avisos son de la casa' : null),
+        quiet: true, run: async m => {
         const s = saved(), FAIL = { error: 'No he podido avisar a Fogar. Prueba otra vez.' };
         if (m.op === 'seen') {                          // `ids`: los guardados que el mando enseñaba (uno que acaba de llegar no se da por visto)
           const ids = s ? s.list().map(x => x.id).filter(id => !Array.isArray(m.ids) || m.ids.includes(id)) : [];

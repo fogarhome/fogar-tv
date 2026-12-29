@@ -358,3 +358,14 @@ test('si el POST del resultado falla, se apunta sin datos y no rompe nada', asyn
   assert.ok(r.logs.some(l => /tools/.test(l)));
   for (const l of r.logs) assert.ok(!/hola privado/.test(l), l);
 });
+
+test('una llamada que llega pasado su plazo (deadline_ms) no se ejecuta: el gateway ya la dio por caducada', async () => {
+  const t = rig();
+  await t.tools.dispatch({ type: 'tool_call', callId: 'c1', tool: 'tv_power', args: { state: 'off' }, audience: { kind: 'household' }, deadlineMs: Date.now() - 1000 },
+    async (id, body) => { t.posted.push([id, body]); return 204; });
+  assert.deepEqual(t.sent, []);
+  assert.deepEqual(t.posted, []);
+  await t.tools.dispatch({ type: 'tool_call', callId: 'c2', tool: 'tv_power', args: { state: 'off' }, audience: { kind: 'household' }, deadlineMs: Date.now() + 20_000 },
+    async (id, body) => { t.posted.push([id, body]); return 204; });
+  assert.equal(t.sent.length, 1, 'con plazo vigente, sí');
+});

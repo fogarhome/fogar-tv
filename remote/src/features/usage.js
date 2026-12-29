@@ -3,11 +3,12 @@
 // Registro de uso local: qué estuvo en pantalla (Netflix, web, Spotify). Solo { src, title, url, at }, 90 días,
 // y no sale de la máquina. Lo lee A3 («Recientes») con recents(); quitar un reciente no borra nada: marca `gone`.
 
+const { publicHost } = require('../auth/redact');
 /** Se puede volver a abrir: Netflix por su /watch/<id>, Spotify por el uri de su lista o álbum, la web por su url. */
 const OPENABLE = {
   netflix: (/** @type {string} */ u) => /^https:\/\/www\.netflix\.com\/watch\/\d{4,12}$/.test(u),
   spotify: (/** @type {string} */ u) => /^spotify:(album|playlist|artist|show|user:[\w.-]+:collection)(:[A-Za-z0-9]{22})?$/.test(u),
-  web: (/** @type {string} */ u) => /^https?:\/\//.test(u),
+  web: (/** @type {string} */ u) => /^https?:\/\//.test(u) && (() => { try { return publicHost(new URL(u).hostname); } catch { return false; } })(),   // nada de casa
 };
 /** Una pieza: Netflix por serie (todos sus capítulos son la misma), lo demás por url. */
 const keyOf = (/** @type {{ src: string, title: string, url: string }} */ e) =>
