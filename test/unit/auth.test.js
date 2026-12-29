@@ -186,15 +186,16 @@ test('acceso: pedir permiso a un admin y que lo deniegue', async () => {
   s.done();
 });
 
-test('acceso: enlace de admin de un solo uso, que caduca, y ascenso del dispositivo actual', () => {
+test('acceso: enlace de admin de un solo uso, que caduca, y siempre con un dispositivo admin nuevo', () => {
   const s = setup(); const a = s.make();
   const l = a.admin.link();
   assert.match(l.code, /^[2-9A-HJ-NP-Z]{5}-[2-9A-HJ-NP-Z]{5}$/);
   assert.equal(l.url, 'http://mando.local/#admin=' + l.code);
   const g = a.devices.newDevice('Móvil', 'guest');
-  const up = a.admin.claim(l.code.toLowerCase(), 'x', g.token);
-  assert.equal(up.token, g.token, 'se asciende el que ya tenía');
-  assert.equal(a.byId(g.id).role, 'admin');
+  const up = a.admin.claim(l.code.toLowerCase(), 'x');
+  assert.notEqual(up.token, g.token);
+  assert.equal(up.role, 'admin');
+  assert.equal(a.byId(g.id).role, 'guest', 'el dispositivo que ya había no cambia');
   assert.match(a.admin.claim(l.code, 'x').error, /no vale/);
   const l2 = a.admin.link(); s.tick(11 * 60_000);
   assert.match(a.admin.claim(l2.code, 'x').error, /caducado/);

@@ -15,7 +15,7 @@ module.exports = function createAccessCommands({ acc, meOf }) {
     { t: 'rename', perm: 'admin', run: m => acc.devices.rename(devArg(m), m.name) },
     { t: 'kickguests', perm: 'admin', run: () => acc.devices.kickGuests() },
     { t: 'pairanswer', perm: 'admin', run: m => acc.pairing.answer(m.pid, !!m.ok, m.role) },
-    { t: 'adminlink', perm: 'admin', run: () => acc.admin.link() },
+    { t: 'adminlink', perm: 'admin', run: (m, ctx) => acc.admin.link(ctx.dev && acc.byId(ctx.dev.id) ? ctx.dev.id : null) },   // de un aparato: vale mientras ese aparato sea admin
     { t: 'access', perm: 'admin', run: m => ({ access: m.op === 'set' ? acc.setAccess(m.cfg || {}) : acc.settings() }) },
     { t: 'me', run: (m, { ws }) => (ws ? meOf(ws) : { role: 'admin' }) },
   ];

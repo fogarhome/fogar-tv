@@ -38,7 +38,7 @@ function stubs(extra = {}) {
   const mk = (name, body) => fs.writeFileSync(path.join(dir, name), `#!/bin/bash\necho "${name} $*" >>"${log}"\n${body}\n`, { mode: 0o755 });
   const base = {
     systemctl: 'exit 1', loginctl: 'exit 1', sudo: 'exit 1', journalctl: 'exit 0', npm: 'exit 0',
-    'google-chrome': 'exit 0', xinit: 'exit 0', xrandr: 'exit 0', xset: 'exit 0', openbox: 'exit 0',
+    'google-chrome': 'exit 0', xinit: 'exit 0', xrandr: 'exit 0', xset: 'exit 0', openbox: 'exit 0', python3: 'exit 1', // python3 existe; sus librerías X, no
     ...extra,
   };
   for (const [n, b] of Object.entries(base)) if (b !== null) mk(n, b);
@@ -469,4 +469,13 @@ test('cdp.js: puerto de la config, ayuda y órdenes contra un Chrome falso', asy
     wss.close();
     await new Promise(r => srv.close(r));
   }
+});
+
+test('update.sh e install.sh no ejecutan los scripts de instalación de las dependencias, y update.sh repite una instalación cortada', () => {
+  for (const f of ['scripts/install.sh', 'scripts/update.sh']) {
+    const runs = fs.readFileSync(path.join(REPO, f), 'utf8').split('\n').filter(l => /\(cd .*&& npm ci /.test(l));
+    assert.ok(runs.length, f);
+    for (const l of runs) assert.match(l, /--ignore-scripts/, `${f}: ${l.trim()}`);
+  }
+  assert.match(fs.readFileSync(path.join(REPO, 'scripts/update.sh'), 'utf8'), /fogar-tv-install 2>\/dev\/null\)" != /, 'update.sh decide por el sello de la instalación');
 });

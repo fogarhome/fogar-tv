@@ -26,7 +26,7 @@ let n = 0;
 /** Manda un tool_call y espera su respuesta. */
 async function call(tool, args) {
   const callId = 'call-' + (++n);
-  gw.pushEvent({ type: 'tool_call', call_id: callId, tool, args, audience: { kind: 'household' }, deadline_ms: 20000 });
+  gw.pushEvent({ type: 'tool_call', call_id: callId, tool, args, audience: { kind: 'household' }, deadline_ms: Date.now() + 20000 });   // hora límite en epoch ms, como el gateway
   await until(() => gw.toolResults.some(r => r.callId === callId), 'la respuesta de ' + tool);
   return gw.toolResults.find(r => r.callId === callId).body;
 }

@@ -57,7 +57,7 @@ function createGatewayFeature({ link, name, agent, port = discoverDefault.PORT, 
         if (!host) return { error: 'Falta la dirección del gateway' };
         if (!pair.cleanCode(m.code)) return { error: 'El código son 6 cifras' };
         const g = await discover.probe(host, { port });
-        if (!g) return { error: `No encuentro Fogar en ${discover.endpoints(host, port)?.host || host}` };
+        if (!g) return { error: `No encuentro Fogar en ${discover.endpoints(host, port)?.host || host}${/^[a-z]+:\/\//i.test(host) ? '' : ' (si no usa https, escribe http:// delante)'}` };
         return connect(g, m.code, typed || !!link.manual());
       }
       case 'local': {

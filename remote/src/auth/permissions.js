@@ -35,6 +35,19 @@ function permSan(p = {}, base = PERM_DEFAULT) {
 const GATEWAY_DEV = Object.freeze({ id: 'gateway', role: /** @type {Role} */ ('member'), name: 'Fogar' });
 const GATEWAY_ADMIN_DEV = Object.freeze({ id: 'gateway', role: /** @type {Role} */ ('admin'), name: 'Fogar' });
 const isGateway = (/** @type {any} */ dev) => dev === GATEWAY_DEV || dev === GATEWAY_ADMIN_DEV;
+// el aparato de un socket que ya no vale (retirado o caducado): ningún permiso
+const GONE = Object.freeze({ id: '', role: /** @type {Role} */ ('guest'), name: '', gone: true });
+/** @type {Perms} */
+const NO_PERMS = Object.freeze({ web: false, agent: 'off', music: 'off', library: false, volMax: 0, stage: false, admin: false });
+
+// lo que pueden dos a la vez (el agente en el turno de un dispositivo: lo menor de los dos)
+const LEVELS = { agent: /** @type {Perms['agent'][]} */ (['off', 'guest', 'full']), music: /** @type {Perms['music'][]} */ (['off', 'queue', 'play']) };
+/** @param {Perms} a @param {Perms} b @returns {Perms} */
+const permMeet = (a, b) => ({
+  web: a.web && b.web, library: a.library && b.library, stage: a.stage && b.stage, volMax: Math.min(a.volMax, b.volMax), admin: false,
+  agent: LEVELS.agent[Math.min(LEVELS.agent.indexOf(a.agent), LEVELS.agent.indexOf(b.agent))] || 'off',
+  music: LEVELS.music[Math.min(LEVELS.music.indexOf(a.music), LEVELS.music.indexOf(b.music))] || 'off',
+});
 
 const NOPE = (/** @type {string} */ t) => ({ error: t || 'No tienes permiso para esto' });
 
@@ -67,4 +80,4 @@ function check(perm, m, P, ctx) {
   return err === null || err === undefined ? null : NOPE(err);
 }
 
-module.exports = { ROLES, PERM_DEFAULT, ADMIN_PERMS, POLICIES, GATEWAY_DEV, GATEWAY_ADMIN_DEV, isGateway, permSan, check, NOPE };
+module.exports = { ROLES, PERM_DEFAULT, ADMIN_PERMS, NO_PERMS, GONE, permMeet, POLICIES, GATEWAY_DEV, GATEWAY_ADMIN_DEV, isGateway, permSan, check, NOPE };

@@ -17,8 +17,9 @@ const { createTvState } = require('./src/core/tv-state');
 const { createRateLimiter } = require('./src/auth/ratelimit');
 const { createAccess } = require('./src/auth/access');
 const createAccessCommands = require('./src/auth/commands');
-const { GATEWAY_DEV, GATEWAY_ADMIN_DEV } = require('./src/auth/permissions');
+const { GATEWAY_DEV, GATEWAY_ADMIN_DEV, permMeet } = require('./src/auth/permissions');
 const createPairRoutes = require('./src/auth/pair-http');
+const { publicHost, publicUrlError } = require('./src/auth/redact');
 const { createCdp } = require('./src/tv/cdp');
 const { createPointer, createAudio, createPairScreen } = require('./src/tv/devices');
 const { readTokens } = require('./src/tv/tokens');
@@ -79,8 +80,8 @@ const cdpUp = () => !!(cdp && cdp.ready && cdp.session);   // Chrome (la pantall
 /** @type {ReturnType<typeof createSaved> | null} */ let saved = null;   // los guardados del gateway, igual
 const unseen = () => (!!missed && missed.count() > 0) || (!!saved && saved.count() > 0);      // el estado de la tele y el icono del reposo (solo el booleano)
 const tv = createTvState({ cdpUp, clients: ws.clients, ambient: () => idle.ambient(),
-  gateway: () => gw.status(), unseen });
-const { state, publicState, broadcast } = tv;
+  gateway: () => gw.status(), unseen, permsOf: c => acc.permsOf(devOf(c)) });
+const { state, publicState, stateFor, broadcast } = tv;
 
 // ───────────────────────── Chrome (CDP): lo que pasa en la pestaña activa se reparte entre las capacidades
 // (los ganchos solo se disparan tras cdp.connect(), al final, cuando todas las capacidades ya existen)
@@ -89,7 +90,7 @@ cdp = createCdp({ port: CDP_PORT, log, hooks: {
   onActivating() { keyboard.focusSet(null); },
   onAttached(t, from) {
     if (t && t.url !== state.url) idle.onNav(t.url); // otra pestaña delante (Netflix o la de siempre): la isla y el ambiente se repasan
-    if (t) { state.title = t.title; state.url = t.url; }
+    if (t) { state.title = t.title; state.url = t.url; if (!steerAdmin) guardPage(t.url); } // también una pestaña nueva que abrió la web
     pagePoll.reset(); // otra pestaña: la reproducción se mide desde cero…
     // …y la conversación se vuelve a inyectar en ella: con la capa a la vista, ya, tal como se ve en la que se deja (`from`,
     // desde cdp.show, que espera a que esté pintada antes de traer la pestaña al frente)
@@ -108,8 +109,9 @@ cdp = createCdp({ port: CDP_PORT, log, hooks: {
       idle.onNav(t.url); pagePoll.reset(); talkView.reset();
       if (/^https?:\/\//.test(t.url) && !t.url.startsWith(SELF + '/') && !createNetflix.isNetflix(t.url)) { // Netflix lo apunta su propio gancho (src 'netflix'); aquí no, o saldría doble: solo la web de fuera, no nuestras pantallas
         let host = '', url = t.url; try { const u = new URL(t.url); host = u.hostname; u.hash = ''; url = u.href; } catch {} // sin #fragmento: ahí van los tokens OAuth
-        logUse({ src: 'web', title: t.title || host, url });
+        if (publicHost(host)) logUse({ src: 'web', title: t.title || host, url }); // las direcciones de casa no van a Recientes
       }
+      if (!steerAdmin) guardPage(t.url);
     }
     broadcast();
     spotify.page.changed(t.url); // al cambiar de página dentro de Spotify (o llegar a él) se repasa el retoque
@@ -201,6 +203,28 @@ const youtube = createYoutube({ cdp, nav: u => control.nav(u), key: k => keyboar
     setTimeout(() => talkView.mediaState('press'), 650).unref?.();
     await pause(900);   // con menos no llega a verse en el reposo (probado en la tele: con 400 ms salió ya sobre YouTube)
   } });
+// ¿quién llevó el navegador? Desde que quien no es admin lo toca (una orden, el puntero, un reciente), la página a la que se
+// llega (tras una redirección, un enlace, «atrás» o una pestaña nueva) se repasa como la orden nav: una dirección de casa o
+// de este equipo vuelve a la pantalla de inicio. Solo lo levanta un admin abriendo una dirección (nav), no un gesto suyo
+// sobre una web que quizá dejó otro
+const STEER = new Set(['nav', 'click', 'clicktext', 'back', 'forward', 'key', 'text', 'field']);
+let steerAdmin = false;
+/** @param {any} m @param {any} P */
+function steered(m, P) {
+  if (P.admin) { if (m.t === 'nav' || m.t === 'home') steerAdmin = true; return; }
+  if (STEER.has(m.t) || (m.t === 'idle' && (m.op === 'recent' || m.op === 'focus'))) steerAdmin = false;
+}
+/** @param {string} url */
+const ownPage = url => url.startsWith(SELF + '/') || url === CFG.HOME_URL;
+/** @param {string} url */
+async function guardPage(url) {
+  if (!/^https?:\/\//i.test(url) || ownPage(url)) return;
+  if ((await publicUrlError(url).catch(() => undefined)) !== 'not_allowed' || steerAdmin || state.url !== url) return;
+  log.warn('[nav] dirección no pública tras una orden sin permiso de admin: vuelta al inicio');
+  control.nav(CFG.HOME_URL).catch(() => {});
+}
+/** Recientes: solo webs públicas. @param {string} url */
+const webRecent = url => { try { return publicHost(new URL(url).hostname); } catch { return false; } };
 // tv_open / tv_open_app con `layout`: Fogar elige el formato de la conversación para la página que abre. Abrir la misma
 // URL (o recargar) es un documento nuevo sin cambio de URL: onPage no lo ve y se avisa desde aquí
 const control = createControl({ cdp, state, broadcast, key: keyboard.key, audio, cfg: CFG, leaveStage: () => stage.leave(), netflix,
@@ -212,7 +236,7 @@ const idle = createIdle({
   // Recientes (A3): del registro de uso; se vuelve por el camino de siempre (Netflix retoma el minuto)
   recents: () => usage.recents(), forget: key => usage.forget(key),
   onRecent: r => (r.src === 'netflix' ? netflix.play({ id: r.url.split('/watch/')[1], title: r.title })
-    : r.src === 'spotify' ? spotify.spotify({ a: 'uri', uri: r.url }) : control.nav(r.url)),
+    : r.src === 'spotify' ? spotify.spotify({ a: 'uri', uri: r.url }) : webRecent(r.url) ? control.nav(r.url) : { error: 'Esa dirección no se puede abrir desde aquí' }),
   stageKind: () => stage.stage.kind, onAmbient: () => broadcast(), unseen, log: log.info,
   // OK en el inicio (A2): la tarjeta de Netflix retoma esa serie; la de Spotify (o «ahora suena») pausa o reanuda
   onFocusOk: (src, b) => (src === 'netflix' ? netflix.play({ id: String(b.items[0].id), title: b.items[0].title })
@@ -224,8 +248,19 @@ const idle = createIdle({
 // con las mismas órdenes que el mando y los permisos de quien habla según el gateway: un miembro de la casa (GATEWAY_DEV;
 // decisión de Sito: no el token maestro) o, si es un admin/owner en su privada, admin (GATEWAY_ADMIN_DEV), y lo mismo que da
 // su API (/api/state, /api/events). quiet: sus argumentos no van al registro (TV_DEBUG)
+// el agente en el turno que abrió un mando de la tele (su conversación, o sin datos para saberlo) no puede más que ese mando:
+// sus permisos y los del agente, lo menor (un invitado no consigue por el agente lo que su mando le niega)
+function agentCmd(m, who) {
+  if (who && who.admin) return run(m, null, { dev: GATEWAY_ADMIN_DEV, quiet: true });
+  const ws = talk.asker(), conv = gw.conversation();
+  const mine = !!ws && !(who && who.conversation && conv && who.conversation !== conv);
+  if (!mine) return run(m, null, { dev: GATEWAY_DEV, quiet: true });
+  const dev = devOf(ws);
+  if (dev && dev.gone) return Promise.resolve({ error: 'acceso retirado' });
+  return run(m, null, { dev: GATEWAY_DEV, asker: dev, quiet: true, perms: permMeet(acc.permsOf(GATEWAY_DEV), acc.permsOf(dev)) });
+}
 const gwTools = createGatewayTools({ log, normUrl: control.normUrl, self: [SELF, CFG.PUBLIC_URL],
-  io: { cmd: (m, who) => run(m, null, { dev: who && who.admin ? GATEWAY_ADMIN_DEV : GATEWAY_DEV, quiet: true }), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
+  io: { cmd: (m, who) => agentCmd(m, who), state: async () => ({ ...publicState(), stage: stage.stage.kind, askBusy: talk.busy() || talk.speaking() }),
     events: async since => ({ last: stage.lastEvent(), events: stage.events.filter(e => e.n > since), stage: stage.stage.kind, data: stage.stage.data }) },
   profiles: () => netflix.profileIds().map(p => ({ id: p.id, label: [...('Netflix · ' + p.name)].slice(0, 64).join('') })) });   // por caracteres: sin medio emoji
 const gw = createGatewayLink({ store: createGatewayStore(path.join(CFG.STATE_DIR, 'gateway.json')),
@@ -306,18 +341,22 @@ for (const list of [talk.commands, gateway.commands, netflixCommands, youtube.co
 async function run(m, sock, ctx = {}) {
   if (!m || typeof m !== 'object') return { error: 'mensaje no válido' };
   const dev = sock ? devOf(sock) : ctx.dev || null;
-  if (sock && sock.devId && !dev) return { error: 'acceso retirado' };
-  return commands.dispatch(m, { dev, ws: sock, quiet: !!ctx.quiet });
+  if (sock && sock.devId && (!dev || dev.gone)) return { error: 'acceso retirado' };
+  steered(m, ctx.perms || acc.permsOf(dev));
+  return commands.dispatch(m, { dev, ws: sock, quiet: !!ctx.quiet, perms: ctx.perms || null, asker: ctx.asker || null });
 }
 
 // ───────────────────────── transporte: HTTP (rutas + estáticos) y WebSocket
 // {{TV_NAME}} en el HTML y el manifiesto; secure: el mando abierto por http salta a la URL https (micrófono para la voz)
+// nombres admitidos además de los de casa: la dirección pública del mando (Tailscale Serve/Funnel) y la de los enlaces de admin
+const HOSTS = new Set([CFG.PUBLIC_URL, CFG.ADMIN_URL].filter(Boolean).map(u => { try { return new URL(String(u)).hostname.toLowerCase(); } catch { return ''; } }).filter(Boolean));
 const statics = createStatic({ dir: PUB, vars: { TV_NAME: CFG.NAME }, secure: CFG.PUBLIC_URL });
 const handler = createHttp({
   routes: [
-    ...createApiRoutes({ limiter, auth: acc, run, publicState, stage, agentBusy: () => talk.busy() || talk.speaking() }),
+    ...createApiRoutes({ limiter, auth: acc, run, stateFor, stage, agentBusy: () => talk.busy() || talk.speaking() }),
     ...createPairRoutes({ acc, limiter, adminOnline: () => sessions.adminSockets().length > 0, tvReady: tvPair.ready }),
-    ...spotify.httpRoutes({ ...limiter, okToken: acc.okToken }),
+    // conectar (o cambiar) la cuenta de Spotify de la tele: solo un admin
+    ...spotify.httpRoutes({ ...limiter, okToken: t => !!acc.okToken(t) && !!acc.permsOf(acc.tokenDev(t) || (acc.isMaster(t) ? null : /** @type {any} */ ({ role: 'guest' }))).admin }),
     manifestRoute(statics, acc.tokenDev),
     ...stage.routes,
     ...idle.routes,
@@ -325,20 +364,25 @@ const handler = createHttp({
     ...youtube.routes,
   ],
   fallback: statics.serve,
+  hosts: HOSTS,
 });
 const onUpgrade = ws.wire({
-  log, limiter, auth: acc, run,
+  log, limiter, auth: acc, run, hosts: HOSTS,
   local: { '/idle-ws': (req, socket, head) => idle.upgrade(req, socket, head) }, // datos de la pantalla en reposo
   onStageSocket: stage.onSocket,
   onBinary: talk.onBinary,
   onClose: talk.onClose,
-  onLine(s) {
+  onLine(s, sock) {                                  // el puntero real y el scroll, como el teclado, piden «abrir webs»
+    const P = acc.permsOf(devOf(sock));
+    if (!P.web) return;
+    if (!P.admin) steerAdmin = false;
+    if (/^[cb] /.test(s) && !/^[cb] [123]( [01])?$/.test(s.trim())) return;   // solo los botones del mando (1 y 3; 2 se deja)
     idle.touch();
     if (s.charCodeAt(0) === 119) pagePoll.soon();  // "w": scroll desde el mando, el carril se sondea más a menudo
     pointer.line(s);                                 // "m dx dy", "w dx dy", "c 1", "b 1 1"...
   },
   greet: sock => [
-    publicState(), meOf(sock), keyboard.focusFor(sock), ...talk.greet(sock), // el móvil del intercambio que vuelve: su control de formato
+    stateFor(acc.permsOf(devOf(sock))), meOf(sock), keyboard.focusFor(sock), ...talk.greet(sock), // el móvil del intercambio que vuelve: su control de formato
     ...(acc.permsOf(devOf(sock)).admin ? acc.pairing.pendingAsks().map(p => ({ t: 'pairreq', ...p })) : []), // peticiones de acceso pendientes
   ],
 });

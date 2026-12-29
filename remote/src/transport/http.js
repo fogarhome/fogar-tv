@@ -2,7 +2,7 @@
 // @ts-check
 // Servidor HTTP del mando: una tabla de rutas que aportan las capacidades (API, emparejar, Spotify, escenario, reposo)
 // y, si ninguna encaja, los estáticos. Las rutas con `anyMethod` (API, emparejar) van primero; el resto solo GET/HEAD.
-const { send, clientIp } = require('./http-util');
+const { send, clientIp, homeHost } = require('./http-util');
 
 /**
  * @typedef {{ url: URL, p: string, ip: string, match: RegExpExecArray | null }} RouteCtx
@@ -21,9 +21,9 @@ function matches(r, p) {
 }
 
 /**
- * @param {{ routes: Route[], fallback: (req: any, res: any, p: string) => any }} o
+ * @param {{ routes: Route[], fallback: (req: any, res: any, p: string) => any, hosts?: Set<string> }} o
  */
-function createHttp({ routes, fallback }) {
+function createHttp({ routes, fallback, hosts }) {
   const open = routes.filter(r => r.anyMethod), getOnly = routes.filter(r => !r.anyMethod);
   function go(r, req, res, ctx) {
     try {
@@ -32,8 +32,9 @@ function createHttp({ routes, fallback }) {
     } catch { if (!res.headersSent) send(res, 500, 'error'); }
   }
   return function handler(req, res) {
+    if (!homeHost(req, hosts)) return send(res, 421, '');   // pedido con un nombre que no es de casa
     const ip = clientIp(req);
-    const url = new URL(req.url, 'http://x');
+    let url; try { url = new URL(req.url, 'http://x'); } catch { return send(res, 400, ''); } // un destino que no se analiza no tumba el servidor
     const p = url.pathname === '/' ? '/index.html' : url.pathname;
     for (const r of open) { const m = matches(r, p); if (m) return go(r, req, res, { url, p, ip, match: m.length ? m : null }); }
     if (req.method !== 'GET' && req.method !== 'HEAD') return send(res, 405, '');

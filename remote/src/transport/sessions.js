@@ -3,13 +3,20 @@
 // Las conexiones WebSocket de los mandos vistas como sesiones de dispositivo: quién es cada socket, su ficha «me»,
 // cuántos admins hay en línea y cómo avisarles. Es lo que el acceso (src/auth/access.js) necesita del transporte.
 const { WebSocket } = require('ws');
+const { GONE } = require('../auth/permissions');
 
 /**
  * @param {{ clients: () => Iterable<any>, acc: () => any }} o   acc: el acceso se crea después (se usa al llamar)
  */
 function createSessions({ clients, acc }) {
   const all = () => [...clients()];
-  const devOf = c => (c && c.devId ? acc().byId(c.devId) : null);
+  // un socket de un aparato retirado o caducado (aunque aún no se haya barrido) no es nadie: GONE, sin permisos. null es solo
+  // el del enlace maestro (sin devId)
+  const devOf = c => {
+    if (!c || !c.devId) return null;
+    const d = acc().byId(c.devId);
+    return d && !(d.expires && Date.now() > d.expires) ? d : GONE;
+  };
   const adminSockets = () => all().filter(c => c.readyState === WebSocket.OPEN && acc().permsOf(devOf(c)).admin);
   function meOf(ws) {
     const d = devOf(ws), a = acc();

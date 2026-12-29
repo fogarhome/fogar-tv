@@ -205,6 +205,15 @@ test('un turn_id repetido tras resync no se repite (Review Focus 2)', async () =
   assert.equal(u.missed.items.length, 1);
 });
 
+test('un aviso ya tratado no se repite tras una reanudación larga (más avisos que los 50 de antes)', () => {
+  const u = make({ ctx: { known: true, power: null, src: null } });
+  const one = id => { u.ev.start(id); u.ev.token(id, 'Aviso ' + id + '.'); u.ev.end(id); };
+  for (let i = 0; i < 300; i++) one('t' + i);
+  u.emit({ type: 'resync' });
+  one('t0');
+  assert.equal(u.missed.items.length, 300, 'el primero no vuelve a entrar');
+});
+
 test('con busy() espera y no habla encima (Review Focus 3)', async () => {
   const t = make({ busy: true });
   t.ev.start('a'); t.ev.token('a', 'Hola.'); t.ev.audio('a'); t.ev.audio('a'); t.ev.end('a');

@@ -100,9 +100,10 @@ test('control.nav con layout: avisa (onLayout) con la URL ya normalizada antes d
   const c = createControl({ cdp, state: {}, broadcast() {}, key() {}, audio: /** @type {any} */ ({}), cfg: { HOME_URL: 'http://tv/idle.html', SELF: 'http://tv' },
     leaveStage() {}, onLayout: (u, l) => seen.push(['layout', l, u]), onNavigate: () => seen.push(['navigating']) });
   const nav = c.commands.find(x => x.t === 'nav');
-  await nav.run({ url: 'fotos.example/album', layout: 'pill' });
-  await nav.run({ url: 'https://x.example/' });
-  await nav.run({ url: 'javascript:alert(1)', layout: 'pill' });
+  const ctx = /** @type {any} */ ({ P: { admin: true }, dev: null });   // la orden la da un admin (quien no lo es, solo webs públicas)
+  await nav.run({ url: 'fotos.example/album', layout: 'pill' }, ctx);
+  await nav.run({ url: 'https://x.example/' }, ctx);
+  await nav.run({ url: 'javascript:alert(1)', layout: 'pill' }, ctx);
   assert.deepEqual(seen, [['layout', 'pill', 'https://fotos.example/album'], ['navigating'], ['cdp', 'Page.navigate', 'https://fotos.example/album'],
     ['navigating'], ['cdp', 'Page.navigate', 'https://x.example/']]);
 });

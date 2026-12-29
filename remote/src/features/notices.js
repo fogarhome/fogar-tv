@@ -4,7 +4,7 @@
 // Solo atiende los turnos con `origin: 'push'` (avisos) y los de otros aparatos (`by.self === false`) en la conversación de
 // la sesión de voz de la tele; estos últimos solo como texto, sin voz, y nunca van a «sin ver». Los turnos de este mismo
 // aparato (`by.self === true`) ya llegan por el WebSocket (talk.js) y se descartan; un `turnId` ya tratado (se recuerdan los
-// últimos 50) también, para que un `resync` o una reanudación no lo repitan.
+// últimos 2000, lo que guarda el búfer del gateway) también, para que un `resync` o una reanudación no lo repitan.
 // Qué hacer se decide AL `turn_start` con noticePolicy y una foto de la tele en ese momento (policyCtx); si el aviso tuvo
 // que esperar en la cola, se vuelve a decidir con otra foto justo antes de salir (la tele pudo cambiar mientras: un «pon
 // Netflix» → solo tarjeta; TDT o apagada → «sin ver»). Una tarjeta no pasa a hablar al salir: su audio no se guardó.
@@ -20,7 +20,7 @@
 // Un turn_error o stop() dejan altavoz y música como estaban. El registro solo lleva ids, tipos y cuentas: nunca el texto.
 const { noticePolicy } = require('./notice-policy');
 
-const SEEN_MAX = 50;                    // turnIds ya tratados que se recuerdan
+const SEEN_MAX = 2000;                  // turnIds ya tratados que se recuerdan (los que puede repetir el búfer del gateway)
 const DUCK_WAIT_MS = 1000;              // lo más que la voz espera a que baje la música (down puede tardar ~9 s)
 const RATE_MS = 24;                     // muestras por ms del PCM de los avisos (24 kHz)
 const IDLE_GRACE_MS = 5000;             // tras end, si el altavoz no avisa, se da por acabado lo estimado más esto
