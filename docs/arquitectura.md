@@ -118,7 +118,7 @@ remote/
     commands.js           registro de órdenes y dispatch() (patrón Command)
     http.js               tabla de rutas; si ninguna encaja, estáticos
     http-util.js          send, json, readBody con tope, cookie tvt, reqToken, clientIp, isLocalTV
-    static.js             public/ en memoria (gzip, ETag), {{TV_NAME}} en HTML y manifiesto, CSP por página, caché, nombres reservados
+    static.js             public/ en memoria (gzip, ETag), {{TV_NAME}} en HTML y manifiesto, CSP por página, caché (el mando con huella: /v/<huella>/…, un año), nombres reservados
     api.js                /api/state, /api/events, /api/cmd
     ws.js                 /ws del mando, canales locales de la tele, latido de 20 s
     sessions.js           sockets vistos como sesiones de dispositivo (lo que access.js necesita)

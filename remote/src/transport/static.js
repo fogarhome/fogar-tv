@@ -20,12 +20,34 @@ const IDLE_CSP = "default-src 'self'; style-src 'self'; font-src 'self' data:; "
   "script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' ws:; base-uri 'none'; form-action 'none'";
 
 // rutas que ya tienen dueño: una carpeta de public/ con ese nombre quedaría tapada (o taparía la ruta)
-const RESERVED = new Set(['api', 'pair', 'stage', 'idle', 'spotify', 'ws', 'idle-ws', 'stage-ws']);
+const RESERVED = new Set(['api', 'pair', 'stage', 'idle', 'spotify', 'ws', 'idle-ws', 'stage-ws', 'v']);
 const ZIP = new Set(['.html', '.css', '.js', '.svg', '.webmanifest', '.json']);
 const LONG_CACHE = new Set(['.png', '.svg', '.woff2', '.jpg', '.webp', '.ico']);
-// sin build no hay huellas en los nombres: lo que cambia con cada versión (html, js, css, tokens) no se guarda nunca.
-// Con no-cache + ETag, Safari en iOS reutilizaba los módulos ES viejos tras un despliegue; son pocos KB y en red local
+// sin build no hay huellas en los nombres: lo que cambia con cada versión (html, js, css, tokens) no se guarda nunca por
+// su ruta. Con no-cache + ETag, Safari en iOS reutilizaba los módulos ES viejos tras un despliegue. El mando los pide
+// con huella (/v/<huella>/…, abajo), y esos sí se guardan
 const cacheFor = p => (LONG_CACHE.has(path.extname(p)) && !p.startsWith('/shared/') ? 'public, max-age=86400' : 'no-store');
+// El mando con huella: index.html pide su JS y su CSS como /v/<huella>/<ruta>, que se guardan un año sin volver a
+// preguntar. La huella es UNA para todos (sale de todos los ficheros que se piden así): si cambia cualquiera, cambian
+// todas las URLs, y como los import son relativos, un módulo de /v/<huella>/ solo pide módulos de esa misma huella. Tras
+// actualizar, el mando nuevo no puede juntar nada de la versión vieja (el fallo de iOS: módulos viejos con la misma URL).
+// index.html y sw.js siguen no-store: el HTML es el que trae la huella nueva. Una huella que ya no es la de ahora (una
+// página abierta desde antes de actualizar) recibe 404: falla en vez de mezclar. Lo que esa página pide tarde (el worklet
+// del micrófono) ya lo tiene guardado, porque index.html lo precarga. Las rutas sin huella siguen como estaban
+// (offline.html, el reposo, la tele).
+const PINNED = /^\/(mando|shared)\/[\w./-]+\.(js|css)$/;
+const IMMUTABLE = 'public, max-age=31536000, immutable';
+/** La huella de los ficheros que se piden con ella. @param {Map<string, { etag: string }>} assets */
+function fingerprint(assets) {
+  const h = crypto.createHash('sha1');
+  for (const k of [...assets.keys()].filter(k => PINNED.test(k)).sort()) h.update(k + ' ' + assets.get(k).etag + '\n');
+  return h.digest('hex').slice(0, 12);
+}
+/** index.html con sus src/href de /mando/ y /shared/ (JS y CSS) bajo /v/<huella>/. @param {Buffer} buf @param {string} ver @param {(p: string) => boolean} has */
+function pinHtml(buf, ver, has) {
+  return Buffer.from(buf.toString('utf8').replace(/\b(src|href)="(\/(?:mando|shared)\/[^"]+)"/g,
+    (m, a, p) => (PINNED.test(p) && has(p) ? `${a}="/v/${ver}${p}"` : m)));
+}
 // CSP de cada página; los .js, .css e imágenes no la llevan
 /** @param {string} mando la CSP del mando (con el origen https al que puede saltar) */
 const pageCsp = (p, mando) => (p === '/index.html' ? mando : p === '/idle.html' ? IDLE_CSP : /^\/tpl-[\w-]+\.html$/.test(p) ? STAGE_CSP : null);
@@ -73,26 +95,37 @@ function createStatic({ dir, maxDepth = 2, vars = {}, secure = '' }) {
       }
       if (!st.isFile()) continue;
       const ext = path.extname(f);
-      const buf = fill(fs.readFileSync(full), ext, vars);
-      assets.set(key, {
-        buf, gz: ZIP.has(ext) ? zlib.gzipSync(buf, { level: 9 }) : null, type: TYPES[ext] || 'application/octet-stream',
-        etag: '"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + '"',
-      });
+      assets.set(key, asset(fill(fs.readFileSync(full), ext, vars), ext));
     }
   }
+  /** @param {Buffer} buf @param {string} ext */
+  function asset(buf, ext) {
+    return { buf, gz: ZIP.has(ext) ? zlib.gzipSync(buf, { level: 9 }) : null, type: TYPES[ext] || 'application/octet-stream',
+      etag: '"' + crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16) + '"' };
+  }
   walk(dir, '', 0);
-  /** Sirve un fichero cargado (o 404). */
+  const version = fingerprint(assets);
+  const index = assets.get('/index.html');
+  if (index) assets.set('/index.html', asset(pinHtml(index.buf, version, p => assets.has(p)), '.html'));
+  /** Sirve un fichero cargado (o 404); /v/<huella>/<ruta> es <ruta> con caché larga si la huella es la de ahora. */
   function serve(req, res, p) {
+    let cache = null;
+    const v = /^\/v\/([0-9a-f]{12})(\/.*)$/.exec(p);
+    if (v) {
+      if (!PINNED.test(v[2]) || v[1] !== version) return send(res, 404, 'no encontrado', { 'Cache-Control': 'no-store' });
+      p = v[2];
+      cache = IMMUTABLE;
+    }
     const a = assets.get(p);
     if (!a) return send(res, 404, 'no encontrado');
-    const h = { 'Content-Type': a.type, ETag: a.etag, 'Cache-Control': cacheFor(p) };
+    const h = { 'Content-Type': a.type, ETag: a.etag, 'Cache-Control': cache || cacheFor(p) };
     const csp = pageCsp(p, mandoCsp);
     if (csp) h['Content-Security-Policy'] = csp;
     if (req.headers['if-none-match'] === a.etag) return send(res, 304, '', h);
     if (a.gz && /\bgzip\b/.test(req.headers['accept-encoding'] || '')) { h['Content-Encoding'] = 'gzip'; h.Vary = 'Accept-Encoding'; return send(res, 200, req.method === 'HEAD' ? '' : a.gz, h); }
     send(res, 200, req.method === 'HEAD' ? '' : a.buf, h);
   }
-  return { get: p => assets.get(p), has: p => assets.has(p), serve };
+  return { get: p => assets.get(p), has: p => assets.has(p), serve, version };
 }
 
 /**
@@ -111,4 +144,4 @@ function manifestRoute(statics, tokenDev) {
   };
 }
 
-module.exports = { createStatic, manifestRoute, cacheFor, pageCsp, CSP, STAGE_CSP, IDLE_CSP };
+module.exports = { createStatic, manifestRoute, cacheFor, pageCsp, CSP, STAGE_CSP, IDLE_CSP, IMMUTABLE };

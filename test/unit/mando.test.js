@@ -13,7 +13,7 @@ const { createStatic } = require(path.join(__dirname, '..', '..', 'remote', 'src
 
 const ENTRY = '/mando/app.js';
 const CLASSIC = new Set(['/mando/theme.js']); // script clásico del <head>, no es un módulo
-// módulos de AudioWorklet: no los importa nadie, los carga audioWorklet.addModule (voice.js) por su ruta
+// módulos de AudioWorklet: no los importa nadie, los carga audioWorklet.addModule (voice.js) por su ruta relativa al módulo
 const WORKLETS = new Map([['/mando/features/mic-worklet.js', '/mando/features/voice.js']]);
 
 // especificadores de import/export … from '…' e import '…' (sin comentarios)
@@ -60,7 +60,7 @@ test('mando: cada importación existe y la sirve el servidor (rutas relativas, .
   const statics = createStatic({ dir: PUB });
   for (const [w, by] of WORKLETS) {
     assert.ok(statics.has(w), w);
-    assert.ok(edges.has(by) && fs.readFileSync(path.join(PUB, by), 'utf8').includes(`addModule('${w}')`), `${by} carga ${w}`);
+    assert.ok(edges.has(by) && fs.readFileSync(path.join(PUB, by), 'utf8').includes(`addModule(new URL('./${path.posix.relative(path.posix.dirname(by), w)}', import.meta.url).href)`), `${by} carga ${w}`);
   }
 });
 
@@ -108,10 +108,10 @@ test('mando: ningún módulo salvo app.js hace nada al cargarse', async () => {
   assert.deepEqual(touched, []);
 });
 
-test('mando: cada módulo de index.html tiene su modulepreload, y nada más', () => {
+test('mando: cada módulo de index.html y cada worklet tiene su modulepreload, y nada más', () => {
   const html = fs.readFileSync(path.join(PUB, 'index.html'), 'utf8');
   const pre = [...html.matchAll(/<link rel="modulepreload" href="([^"]+)">/g)].map(m => m[1]).sort();
-  const mods = [...graph().edges.keys()].filter(p => p !== ENTRY).sort();
+  const mods = [...graph().edges.keys(), ...WORKLETS.keys()].filter(p => p !== ENTRY).sort();
   assert.deepEqual(pre, mods);
 });
 
