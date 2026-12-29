@@ -20,12 +20,12 @@ function fakes() {
   const made = [];
   const make = (/** @type {any} */ o) => {
     const subs = new Set();
-    const c = { o, next: 'ok', ready: false, closed: false, sent: [],
+    const c = { o, next: 'ok', ready: false, closed: false, sent: [], roles: [],
       emit: ev => { for (const fn of subs) fn(ev); },
       on: fn => { subs.add(fn); return () => subs.delete(fn); },
       async ensure() { if (c.next === 'reject') { c.emit({ type: 'rejected' }); return false; } c.ready = c.next === 'ok'; return c.ready; },
       isReady: () => c.ready, close() { c.closed = true; c.ready = false; },
-      send(t) { c.sent.push(t); }, audio() {}, end() {}, cancel() {} };
+      send(t, r) { c.sent.push(t); c.roles.push(r); }, audio() {}, end() {}, cancel() {} };
     made.push(c);
     return c;
   };
@@ -118,6 +118,8 @@ test('use(): cliente nuevo con la clave nueva, el viejo se cierra y los oyentes 
   assert.deepEqual(got, ['token', 'final']);
   l.send('hola');
   assert.deepEqual(f.made[1].sent, ['hola']);
+  l.send('adiós', 'guest');                                // quién habla llega al cliente
+  assert.deepEqual(f.made[1].roles, [undefined, 'guest']);
 });
 
 test('forget(): borra la clave, conserva la dirección escrita a mano y pasa a unpaired', async () => {

@@ -182,6 +182,22 @@ test('send(), end() y cancel() escriben sus mensajes; audio() con la sesión lis
   } finally { c.close(); await f.stop(); }
 });
 
+test('send() lleva el speaker_role de cada mensaje, también de los que esperan al ready; sin rol, sin el campo', async () => {
+  const f = await fake(ws => setTimeout(() => ready(ws), 30));
+  const c = mk(f);
+  try {
+    const p = c.ensure();
+    c.send('a', 'guest'); c.send('b', 'admin');
+    assert.equal(await p, true);
+    c.send('c', 'member'); c.send('d');
+    await until(() => f.got.length === 5);
+    assert.deepEqual(f.got.slice(1), [
+      { type: 'send', text: 'a', speaker_role: 'guest' }, { type: 'send', text: 'b', speaker_role: 'admin' },
+      { type: 'send', text: 'c', speaker_role: 'member' }, { type: 'send', text: 'd' },
+    ]);
+  } finally { c.close(); await f.stop(); }
+});
+
 test('los logs no llevan la clave ni texto', async () => {
   const lines = [];
   const log = { info: (...a) => lines.push(a.join(' ')), warn: (...a) => lines.push(a.join(' ')), error: (...a) => lines.push(a.join(' ')), debug: (...a) => lines.push(a.join(' ')) };

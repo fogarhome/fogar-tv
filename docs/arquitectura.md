@@ -68,7 +68,7 @@ remote/
     android-tv.js         la tele Google TV por ADB (`TV_ADB`): estado (encendido, entrada, volumen) en una lectura, volumen, encendido,
                           entrada y teclas (sesión `monkey --port` persistente, con `input keyevent` de repuesto); PipeWire va fijo al 100 %
     devices.js            puntero, volumen de PipeWire (wpctl), sonda de la página y el código de emparejar pintado en la tele
-    page-poll.js          sondeo de vídeo y scroll con mandos conectados; `playback` (vídeo grande que avanza) también con la capa
+    page-poll.js          sondeo de vídeo y scroll con mandos conectados (y una lectura suelta antes de cada aviso); `playback` (vídeo grande que avanza) también con la capa
                           del agente a la vista
     agent-contract.js     lo que el servidor y tv-agent.js dicen igual: valores de la foto, fuentes propias y el binding del arrastre
     agent-form.js         formato de la capa del agente (`formFor`/`decideForm`), apps de contenido (`CONTENT_HOSTS`), alcance
@@ -90,7 +90,12 @@ remote/
                           turno en el Gateway (`cancel`) y corta el audio; `hide` solo la quita; `vstart`/`ask` con `interrupt`
                           paran lo que haya y siguen (sin él, BUSY mientras hay turno o Fogar habla). Interrumpe este servidor:
                           el barge-in del Gateway sigue desactivado. Las llamadas a herramientas del turno van a la tele como fichas.
-                          `talkform` cambia el formato de la capa y el móvil recibe `ev:'form'`
+                          `talkform` cambia el formato de la capa y el móvil recibe `ev:'form'`. Cada `send` al Gateway lleva
+                          `speaker_role`, el de quien pidió ese mensaje: `guest` con la frase de invitado (agente distinto de
+                          `full`) o mando invitado, `admin` con mando admin, `member` en lo demás (también sin mando: token
+                          maestro por la API o el MCP). Si lo componen varios (la final tardía de un turno de voz cortado) o
+                          al mando le bajan el rol mientras habla, el menor. La frase de invitado sigue delante: un gateway
+                          viejo ignora el campo
     agent-ui.js           fichas de herramientas del agente: lista cerrada (`CARD_TOOLS`, por sufijo), `toolCard`, tipos e iconos
                           (`KINDS`); `layoutOf` (el `layout` de tv_open / tv_open_app) y `opensPage` (la herramienta pone otra página)
   src/gateway/
@@ -113,7 +118,7 @@ remote/
     commands.js           registro de órdenes y dispatch() (patrón Command)
     http.js               tabla de rutas; si ninguna encaja, estáticos
     http-util.js          send, json, readBody con tope, cookie tvt, reqToken, clientIp, isLocalTV
-    static.js             public/ en memoria (gzip, ETag), {{TV_NAME}} en HTML y manifiesto, CSP por página, caché, nombres reservados
+    static.js             public/ en memoria (gzip, ETag), {{TV_NAME}} en HTML y manifiesto, CSP por página, caché (el mando con huella: /v/<huella>/…, un año), nombres reservados
     api.js                /api/state, /api/events, /api/cmd
     ws.js                 /ws del mando, canales locales de la tele, latido de 20 s
     sessions.js           sockets vistos como sesiones de dispositivo (lo que access.js necesita)
@@ -220,6 +225,9 @@ Las reglas de «sin ver» se aplican **las primeras** (Chrome caído antes que t
 la noche: un aviso a las 3 de la madrugada con la tele en TDT va a «sin ver», no a «solo tarjeta». Sin `TV_ADB` se da por
 hecho que Fogar TV está delante, así que, con Chrome en marcha, un aviso nunca va a «sin ver» (no se pueden detectar ni
 el TDT ni el modo Tele).
+
+Antes de decidir, la tele mira qué hay puesto de verdad, haya mandos conectados o no: el vídeo de la página, Spotify y,
+con `TV_ADB`, la entrada. Esa lectura espera como mucho 500 ms; si tarda más o falla, se decide con lo último que se sabe.
 
 La voz de un aviso suena solo en el **dispositivo de avisos** de la conversación, y lo fija un administrador del hogar
 en el gateway (paso fuera de este código: la tele no puede designarse sola). Un aviso con un turno propio abierto espera detrás.

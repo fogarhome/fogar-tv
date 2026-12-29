@@ -119,7 +119,8 @@ async function start(key = false, h = {}) {
     ui.rep('Este navegador no puede usar el micrófono.', 'err'); held = false; return;
   }
   if (!key) tapT = setTimeout(() => { long = true; go(); }, TAP_MS);
-  if (!mod) mod = ctx.audioWorklet.addModule('/mando/features/mic-worklet.js').catch(e => { mod = null; throw e; });
+  // relativo a este módulo: el de la misma versión (/v/<huella>/…, transport/static.js)
+  if (!mod) mod = ctx.audioWorklet.addModule(new URL('./mic-worklet.js', import.meta.url).href).catch(e => { mod = null; throw e; });
   // las dos a la vez, y si una falla el micrófono que sí se abrió se cierra (si no, se queda encendido)
   const [g, w] = await Promise.allSettled([navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 } }), mod]);
   const s = g.status === 'fulfilled' ? g.value : null;

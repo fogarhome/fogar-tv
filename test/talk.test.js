@@ -11,9 +11,9 @@ const { WebSocket } = require(path.join(__dirname, '..', 'remote', 'node_modules
 const PERMS = { full: { agent: 'full', admin: true }, guest: { agent: 'guest' }, off: { agent: 'off' } };
 
 function make({ ensure = true, media = 0, turnIdleMs, slowEnsure = false, finalMs, heardTailMs, maxVoiceMs, audioTailMs = 20, playMarginMs, log, noVoiceMs, speakerLatencyMs } = {}) {
-  const subs = new Set(), sent = [], views = [], audio = [], ends = [], bins = [], spk = [], cancels = [], voices = [];
+  const subs = new Set(), sent = [], roles = [], views = [], audio = [], ends = [], bins = [], spk = [], cancels = [], voices = [];
   const gw = {
-    ensure: async () => { if (slowEnsure) await new Promise(r => setTimeout(r, 20)); return ensure; }, send: t => sent.push(t), audio: b => audio.push(b), end: () => ends.push(1), on: fn => { subs.add(fn); return () => subs.delete(fn); },
+    ensure: async () => { if (slowEnsure) await new Promise(r => setTimeout(r, 20)); return ensure; }, send: (t, r) => { sent.push(t); roles.push(r); }, audio: b => audio.push(b), end: () => ends.push(1), on: fn => { subs.add(fn); return () => subs.delete(fn); },
     cancel: () => cancels.push(1), emit: ev => subs.forEach(f => f(ev)),
   };
   // la vista falsa avisa de que se oculta como la real: al momento con hide(), y por tiempo cuando la prueba llama a hidden()
@@ -41,7 +41,7 @@ function make({ ensure = true, media = 0, turnIdleMs, slowEnsure = false, finalM
   const ask = (text, dev = { role: 'admin', name: 'Admin' }, out) => cmds.dispatch({ t: 'ask', text, out }, { dev, ws });
   const vcmd = (m, dev = { role: 'admin', name: 'Admin' }, sock = ws) => cmds.dispatch(m, { dev, ws: sock });
   const tick = () => new Promise(r => setImmediate(r));
-  return { gw, talk, sent, views, voices, msgs, ws, perm, ask, tick, audio, ends, vcmd, bins, spk, cancels, idle: () => onIdle(), hidden: () => onHide(), form: (f, can) => onForm(f, can), make: null };
+  return { gw, talk, sent, roles, views, voices, msgs, ws, perm, ask, tick, audio, ends, vcmd, bins, spk, cancels, idle: () => onIdle(), hidden: () => onHide(), form: (f, can) => onForm(f, can), make: null };
 }
 
 test('ask full: send lleva askPrefix + texto; los tokens llegan acumulados y ask resuelve {ok:1, reply}', async () => {
@@ -73,6 +73,89 @@ test('ask de invitado: send empieza por askGuest y lleva "(Se llama Ana.)"', asy
   assert.ok(t.sent[0].endsWith('hola'));
   t.gw.emit({ type: 'turn_start', turnId: 'a', seq: 1 }); t.gw.emit({ type: 'turn_end', turnId: 'a' });
   await p;
+});
+
+test('cada send dice al gateway quién habla (speaker_role) y conserva la frase de delante para un gateway viejo', async () => {
+  const P = createTalk.prompts('Salón', 'Alfonso');
+  for (const [perm, dev, role, pre] of [
+    ['full', { role: 'admin', name: 'Admin' }, 'admin', P.askPrefix],
+    ['full', { role: 'member', name: 'Bea' }, 'member', P.askPrefix],
+    ['guest', { role: 'member', name: 'Bea' }, 'guest', P.askGuest],   // con la frase de invitado, invitado
+    ['guest', { role: 'guest', name: 'Ana' }, 'guest', P.askGuest],
+    ['full', { role: 'guest', name: 'Ana' }, 'guest', P.askPrefix],    // un mando invitado con el agente completo sigue siendo invitado
+    ['full', null, 'member', P.askPrefix],                             // token maestro (API, MCP): sin mando, miembro
+  ]) {
+    const t = make(); t.perm.current = perm;
+    const p = t.ask('hola', dev); await t.tick();
+    const name = JSON.stringify({ perm, dev });
+    assert.deepEqual(t.roles, [role], name);
+    assert.ok(t.sent[0].startsWith(pre), name);
+    t.gw.emit({ type: 'turn_start', turnId: 'a', seq: 1 }); t.gw.emit({ type: 'turn_end', turnId: 'a' });
+    await p;
+  }
+});
+
+test('speaker_role va por mensaje: cada turno lleva el de su mando, también el de voz que espera a la final', async () => {
+  const t = make();
+  t.perm.current = 'guest';
+  await t.vcmd({ t: 'vstart' }, { role: 'guest', name: 'Ana' });
+  t.perm.current = 'full';                                   // mientras graba, el admin no le cambia el rol
+  await t.vcmd({ t: 'vend' }, { role: 'guest', name: 'Ana' });
+  t.gw.emit({ type: 'final', text: 'hola' });
+  t.gw.emit({ type: 'turn_start', turnId: 'a', seq: 1 }); t.gw.emit({ type: 'token', turnId: 'a', text: 'ok' }); t.gw.emit({ type: 'turn_end', turnId: 'a' });
+  const p = t.ask('pon jazz', { role: 'admin', name: 'Admin' }); await t.tick();
+  t.gw.emit({ type: 'turn_start', turnId: 'b', seq: 2 }); t.gw.emit({ type: 'token', turnId: 'b', text: 'ok' }); t.gw.emit({ type: 'turn_end', turnId: 'b' });
+  await p;
+  assert.deepEqual(t.roles, ['guest', 'admin']);
+});
+
+test('speaker_role es el menor de quienes componen el mensaje: un mando bajado mientras graba sale con su rol nuevo', async () => {
+  const P = createTalk.prompts('Salón', 'Alfonso');
+  const bea = { role: 'member', name: 'Bea' };               // el aparato vivo: el admin le cambia el rol sin cerrar su socket
+  const t = make();
+  await t.vcmd({ t: 'vstart' }, bea);
+  bea.role = 'guest';
+  t.perm.current = 'guest';
+  await t.vcmd({ t: 'vend' }, bea);
+  t.gw.emit({ type: 'final', text: 'hola' });
+  assert.deepEqual(t.roles, ['guest']);
+  assert.ok(t.sent[0].startsWith(P.askGuest), 'y con la frase de invitado');
+  const u = make();                                          // bajado tras vend, antes de que llegue la final
+  const eva = { role: 'member', name: 'Eva' };
+  await u.vcmd({ t: 'vstart' }, eva); await u.vcmd({ t: 'vend' }, eva);
+  eva.role = 'guest';
+  u.gw.emit({ type: 'final', text: 'hola' });
+  assert.deepEqual(u.roles, ['guest']);
+});
+
+for (const [name, waitEnd] of [['ya terminó de hablar', true], ['aún graba', false]]) {
+  test(`speaker_role: la final tardía de un invitado cortado (${name}) no sube al rol de quien le interrumpe`, async () => {
+    const t = make();
+    const ana = { role: 'guest', name: 'Ana' }, adm = { role: 'admin', name: 'Admin' }, wz = { readyState: WebSocket.OPEN, send() {} };
+    t.perm.current = 'guest';
+    await t.vcmd({ t: 'vstart' }, ana);
+    if (waitEnd) await t.vcmd({ t: 'vend' }, ana);
+    t.perm.current = 'full';
+    await t.vcmd({ t: 'vstart', interrupt: true }, adm, wz);
+    t.gw.emit({ type: 'final', text: 'lo del invitado' });   // su final llega ya en el turno nuevo
+    await t.vcmd({ t: 'vend' }, adm, wz);
+    t.gw.emit({ type: 'final', text: 'pon jazz' });
+    assert.equal(t.sent.length, 1);
+    assert.match(t.sent[0], /lo del invitado pon jazz$/);
+    assert.deepEqual(t.roles, ['guest']);
+  });
+}
+
+test('speaker_role: tras una final descartada, el siguiente turno de voz vuelve a llevar su propio rol', async () => {
+  const t = make();
+  const ana = { role: 'guest', name: 'Ana' }, adm = { role: 'admin', name: 'Admin' }, wz = { readyState: WebSocket.OPEN, send() {} };
+  t.perm.current = 'guest';
+  await t.vcmd({ t: 'vstart' }, ana); await t.vcmd({ t: 'vcancel' }, ana);
+  t.gw.emit({ type: 'final', text: 'lo del invitado' });     // se descarta
+  t.perm.current = 'full';
+  await t.vcmd({ t: 'vstart' }, adm, wz); await t.vcmd({ t: 'vend' }, adm, wz);
+  t.gw.emit({ type: 'final', text: 'pon jazz' });
+  assert.deepEqual(t.roles, ['admin']);
 });
 
 test('ask con permiso off: error del permiso y nada sale', async () => {

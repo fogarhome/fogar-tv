@@ -38,6 +38,7 @@ body{font-family:var(--sans);color:var(--text);-webkit-font-smoothing:antialiase
 
 /* ── deriva anti-quemado: paseo aleatorio de ±32 --u, nunca el mismo recorrido (JS) */
 #dx{position:fixed;inset:0;transition:transform 150s ease-in-out}
+.calm #dx{transition:none}   /* en calma, a saltos de 1 px físico (idle-app.js) */
 #dy{position:absolute;inset:0}
 /* ── Fogar habla (tv-agent.js pone html.tv-agent-talk): nada se mueve (pasa decenas de veces al día); el reloj solo se
    atenúa y el contexto (tiempo, agenda), que quedaría a medias bajo el panel, se va. Nunca filter/transform en un

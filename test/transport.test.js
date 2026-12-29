@@ -63,17 +63,23 @@ test('mando: CSP sin \'unsafe-inline\'; su CSS y su JS van en ficheros', async (
   assert.doesNotMatch(html, /<style\b/i, 'sin <style> en línea');
   assert.doesNotMatch(html, /<[^>]+\sstyle\s*=/i, 'sin atributos style=');
   for (const tag of html.match(/<script\b[^>]*>/gi) || []) assert.match(tag, /\bsrc=/, 'sin <script> en línea: ' + tag);
-  assert.match(html, /<link rel="stylesheet" href="\/mando\/styles\/mando\.css">/);
+  // su JS y su CSS, con la huella de esta versión (src/transport/static.js)
+  const v = html.match(/<link rel="stylesheet" href="\/v\/([0-9a-f]{12})\/mando\/styles\/mando\.css">/)[1];
   // el tema, clásico y bloqueante en el <head> antes del CSS (para que no parpadee); la app, módulo ES al final del <body>
-  assert.match(html, /<script src="\/mando\/theme\.js"><\/script>\n<link rel="stylesheet" href="\/shared\/fonts\.css">/);
-  assert.match(html, /<script type="module" src="\/mando\/app\.js"><\/script>\n<\/body>/);
+  assert.ok(html.includes(`<script src="/v/${v}/mando/theme.js"></script>\n<link rel="stylesheet" href="/v/${v}/shared/fonts.css">`));
+  assert.ok(html.includes(`<script type="module" src="/v/${v}/mando/app.js"></script>\n</body>`));
   for (const [p, type] of [['/mando/styles/mando.css', /^text\/css/], ['/mando/theme.js', /^text\/javascript/], ['/mando/app.js', /^text\/javascript/]]) {
     const f = await s.get(p);
     assert.equal(f.status, 200, p);
     assert.match(f.headers.get('content-type'), type, p);
     assert.equal(f.headers.get('content-security-policy'), null, p);
     assert.equal(f.headers.get('cache-control'), 'no-store', p);
+    const pinned = await s.get(`/v/${v}${p}`);
+    assert.equal(pinned.status, 200, p);
+    assert.equal(pinned.headers.get('cache-control'), 'public, max-age=31536000, immutable', p);
+    assert.equal(pinned.headers.get('content-security-policy'), null, p);
   }
+  assert.equal((await s.get('/sw.js')).headers.get('cache-control'), 'no-store');
   // nada que la CSP vaya a bloquear desde el JS: ni eval ni HTML generado con style= u on*=
   const js = await (await s.get('/mando/app.js')).text();
   assert.doesNotMatch(js, /\beval\(|new Function\b|javascript:/);

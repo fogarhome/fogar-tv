@@ -311,12 +311,15 @@ const talk = createTalk({ gw, cfg: CFG, media: () => state.media, view: talkView
 // avisos del agente (y turnos de otros aparatos) que llegan por /events: tarjeta, voz o «sin ver», según cómo esté la tele
 // al llegar (src/features/notice-policy.js); con Chrome caído (screen) no se puede pintar y va a «sin ver». Spotify
 // «suena» si el último «ahora suena» (el de nowplaying.js, el que usa el reposo) dice que suena en este altavoz
-// (spotifyd); la hora es la local de TV_TZ. Esperan mientras haya un turno propio o su voz siga sonando.
+// (spotifyd); la hora es la local de TV_TZ. Esperan mientras haya un turno propio o su voz siga sonando. Antes de
+// decidir se mira la tele de verdad, haya mandos o no (refresh: el vídeo de la página, Spotify y, con ADB, la entrada),
+// con un tope corto en notices.js: si tarda o falla, se decide con lo último que se sabe.
 const noticeHour = () => {
   try { return Number(new Intl.DateTimeFormat('en-GB', { timeZone: CFG.PLACE.tz, hour: 'numeric', hourCycle: 'h23' }).format(new Date())) % 24; }
   catch { return new Date().getHours(); }
 };
 const notices = createNotices({ link: gw, night: CFG.NOTICE_NIGHT, view: talkView, speaker, duck, missed, log, busy: () => talk.engaged(),
+  refresh: () => Promise.all([pagePoll.poll(true), spotify.now.poll(2000), tele ? tele.fresh() : null]),
   policyCtx: () => {
     const n = spotify.now.get();
     return { known: !!CFG.ADB, power: state.tv ? state.tv.power : null, src: state.tv ? state.tv.src : null, media: state.media,

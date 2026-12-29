@@ -487,7 +487,10 @@ function suggest() {
 // ── perfil y atenuado nocturno
 function profile() {
   for (const p of ['day', 'evening', 'night', 'cinema']) B.classList.toggle(p, D.profile === p);
-  B.classList.toggle('calm', !!D.cfg.calm);
+  const calm = !!D.cfg.calm, was = B.classList.contains('calm');
+  if (calm && !was) driftHold();                          // antes de quitar la transición: se queda donde va
+  B.classList.toggle('calm', calm);
+  if (calm !== was) driftGo();
   applyPalette(); firma();
 }
 function dimCheck() {
@@ -590,9 +593,48 @@ function connect() {
 window.TVIdle = { scene: n => rearrange(n % scenes().length), place: n => { scene = n % scenes().length; place(scenes()[scene]); }, now: () => ({ layout, scene, moving, nfx: sug.mode === 'nfx', sug: sug.mode, n: sug.n }) };
 // sin servidor también funciona: reloj y ambiente según la hora
 D.profile = (h => h >= 8 && h < 20 ? 'day' : 'evening')(new Date().getHours());
-// ±32 px de la tele de 1920×1080 (la misma unidad --u que idle.css), para que la deriva no se coma el margen en pantallas pequeñas
-function drift() { const u = Math.min(innerWidth / 1920, innerHeight / 1080), r = () => Math.round((Math.random() * 64 - 32) * u); $('dx').style.transform = `translate(${r()}px,${r()}px)`; }
-setInterval(drift, 150e3); setTimeout(drift, 1000);
+// ── deriva anti-quemado: cada 150 s, un destino nuevo a ±32 px de la tele de 1920×1080 (la misma unidad --u que idle.css,
+// para que no se coma el margen en pantallas pequeñas). Normal: la transición de 150 s de idle.css. En calma, a saltos de
+// 1 px físico hacia el destino (como mucho uno por segundo) y sin transición: deslizarse en subpíxel pinta 60 fotogramas
+// por segundo los 150 s enteros; a saltos, uno cada pocos segundos, y a 3 m no se distingue
+const DRIFT_MS = 150e3;
+// @drift:inicio
+/** Cuántos saltos de 1 px físico (px, en px CSS) hay de `from` a `to` y cada cuánto, para llegar en `left` ms. */
+function driftPlan(from, to, left, px) {
+  const n = Math.max(0, Math.ceil(Math.max(Math.abs(to[0] - from[0]), Math.abs(to[1] - from[1])) / px - 1e-6));
+  return { n, wait: n ? Math.max(1000, left / n) : 0 };
+}
+/** La posición tras `k` de `n` saltos, en línea recta y en la rejilla de píxeles físicos (la última, el destino). */
+function driftAt(from, to, k, n, px) {
+  if (k >= n) return to.slice();
+  return [0, 1].map(i => Math.round((from[i] + (to[i] - from[i]) * k / n) / px) * px);
+}
+// @drift:fin
+let dTo = [0, 0], dEnd = 0, dCur = [0, 0], dT = 0;
+const driftCss = p => `translate(${p[0]}px,${p[1]}px)`;
+function drift() {
+  const u = Math.min(innerWidth / 1920, innerHeight / 1080), r = () => Math.round((Math.random() * 64 - 32) * u);
+  dTo = [r(), r()]; dEnd = Date.now() + DRIFT_MS; driftGo();
+}
+/** Al entrar en calma: se queda donde la ha dejado la transición, en la rejilla física. */
+function driftHold() {
+  const t = getComputedStyle($('dx')).transform, m = t && t !== 'none' ? new DOMMatrix(t) : { e: 0, f: 0 }, px = 1 / (devicePixelRatio || 1);
+  dCur = [m.e, m.f].map(v => Math.round(v / px) * px);
+  $('dx').style.transform = driftCss(dCur);
+}
+/** Hacia dTo: con la transición de idle.css, o en calma a saltos. */
+function driftGo() {
+  clearTimeout(dT);
+  if (!B.classList.contains('calm')) { $('dx').style.transform = driftCss(dTo); return; }
+  const from = dCur.slice(), to = dTo, px = 1 / (devicePixelRatio || 1), p = driftPlan(from, to, dEnd - Date.now(), px);
+  let k = 0;
+  const step = () => {
+    dCur = driftAt(from, to, ++k, p.n, px); $('dx').style.transform = driftCss(dCur);
+    if (k < p.n) dT = setTimeout(step, p.wait);
+  };
+  if (p.n) dT = setTimeout(step, p.wait);
+}
+setInterval(drift, DRIFT_MS); setTimeout(drift, 1000);
 setLayout(D.cfg.layout); schedule(); profile(); clock(); connect();
 // el ajuste depende de las fuentes y del tamaño de la pantalla
 addEventListener('resize', fit); document.fonts.ready.then(fit);

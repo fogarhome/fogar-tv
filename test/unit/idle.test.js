@@ -418,3 +418,31 @@ test('setTimers: van delante, y ni clear, ni end, ni el tope de 12 del agente lo
   idle.setTimers([]);
   assert.deepEqual(acts(), []);
 });
+
+test('deriva en calma: saltos de 1 px físico en línea recta, como mucho uno por segundo, y llega al destino', () => {
+  const m = idleApp.match(/\/\/ @drift:inicio\n([\s\S]*?)\/\/ @drift:fin/);
+  assert.ok(m, 'idle-app.js: las funciones entre // @drift:inicio y // @drift:fin');
+  const { driftPlan, driftAt } = new Function(m[1] + '\nreturn { driftPlan, driftAt };')();
+  const px = 1 / 1.5;                                       // la tele: DPR 1,5
+  const from = [0, 0], to = [21, -8];                      // ±32 px de 1920 a 1280 de ancho: hasta ~21 px CSS
+  const p = driftPlan(from, to, 150e3, px);
+  assert.equal(p.n, 32, '21 px CSS son 31,5 px físicos: 32 saltos');
+  assert.ok(p.wait >= 1000 && Math.abs(p.wait * p.n - 150e3) < 1, 'reparte los 150 s, nunca más de uno por segundo');
+  let prev = from;
+  for (let k = 1; k <= p.n; k++) {
+    const q = driftAt(from, to, k, p.n, px);
+    for (const i of [0, 1]) {
+      assert.ok(Math.abs(q[i] - prev[i]) <= px + 1e-9, `salto ${k}: como mucho 1 px físico por eje`);
+      assert.ok(Math.abs(q[i] / px - Math.round(q[i] / px)) < 1e-9 || k === p.n, `salto ${k}: en la rejilla física`);
+    }
+    prev = q;
+  }
+  assert.deepEqual(prev, to, 'acaba en el destino');
+  assert.equal(driftPlan(to, to, 150e3, px).n, 0, 'ya está: nada que mover');
+  assert.equal(driftPlan([0, 0], [2, 0], 150e3, 1).wait, 75e3, 'distancias cortas: saltos más espaciados');
+  assert.equal(driftPlan([0, 0], [32, 0], 5000, 1).wait, 1000, 'con poco tiempo, uno por segundo como mucho (llega más tarde)');
+  // solo en calma: la transición de 150 s sigue fuera de ella
+  assert.match(idleCss, /#dx\{position:fixed;inset:0;transition:transform 150s ease-in-out\}/);
+  assert.match(idleCss, /\.calm #dx\{transition:none\}/);
+  assert.match(idleApp, /if \(!B\.classList\.contains\('calm'\)\) \{ \$\('dx'\)\.style\.transform = driftCss\(dTo\); return; \}/);
+});

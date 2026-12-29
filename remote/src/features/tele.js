@@ -42,14 +42,15 @@ function createTele({ tv, state, broadcast, watched, pause, onOff, log }) {
   let readAt = -Infinity; // cuándo acabó la última lectura buena
   const quietPause = () => pause().catch(() => {});
 
-  async function read() {
+  /** @param {boolean} [keep] si falla, se queda lo último que se sabe (la lectura suelta de un aviso) */
+  async function read(keep = false) {
     const before = JSON.stringify([state.tv, state.vol, state.muted]);
     try {
       const s = await tv.status();
       readAt = Date.now();
       state.tv = { power: s.power, src: s.src };
       if (s.vol !== null) { state.vol = s.vol; state.muted = s.muted; }
-    } catch { state.tv = { power: null, src: null }; }
+    } catch { if (keep) return; state.tv = { power: null, src: null }; }
     const p = state.tv.power, src = state.tv.src;
     if (p !== null) {
       if (lastPower === 'off' && p === 'on' && !own) {
@@ -74,7 +75,7 @@ function createTele({ tv, state, broadcast, watched, pause, onOff, log }) {
   // nunca dos lecturas a la vez, y cada una empieza después de lo que la pidió
   let chain = Promise.resolve();
   // un fallo fuera de la lectura (broadcast, log) no puede dejar la cadena rechazada: el sondeo se pararía
-  const readNow = () => (chain = chain.then(read).catch(() => {}));
+  const readNow = (keep = false) => (chain = chain.then(() => read(keep)).catch(() => {}));
 
   function tick() {
     readNow().finally(() => { setTimeout(tick, watched() ? WATCHED_MS : IDLE_MS).unref?.(); });
@@ -185,7 +186,9 @@ function createTele({ tv, state, broadcast, watched, pause, onOff, log }) {
     } },
   ];
 
-  return { start: tick, ensureFogar, withScreen, commands };
+  /** Lee la tele si la última lectura no es reciente (un aviso, antes de decidir si habla); si falla, no cambia nada. */
+  const fresh = () => (Date.now() - readAt < FRESH_MS ? Promise.resolve() : readNow(true));
+  return { start: tick, ensureFogar, withScreen, commands, fresh };
 }
 
 module.exports = Object.assign(createTele, { SCREEN });
